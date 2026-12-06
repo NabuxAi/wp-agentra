@@ -39,8 +39,9 @@ export async function validateEditWindowGrant(userId, { siteId, paths, allFiles,
 }
 
 async function ownedEditSite(userId, siteId) {
-  const site = await sites.rawForUser(siteId, userId)
-  if (!site || site.status === 'deleted') throw httpError(404, 'mcp.fileEditOwnerRequired')
+  // The primary owner or a co-owner (team role 'owner').
+  const site = await sites.rawWithRole(siteId, userId)
+  if (!site || site.member_role !== 'owner' || site.status === 'deleted') throw httpError(404, 'mcp.fileEditOwnerRequired')
   return site.id
 }
 

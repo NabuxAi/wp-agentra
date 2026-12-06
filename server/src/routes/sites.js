@@ -1312,7 +1312,8 @@ router.post('/sites/:id/connection-key', async (req, res, next) => {
     const site = await loadOwnerSite(req, res)
     if (!site) return
     if (req.body?.confirm !== true) return res.status(400).json({ message: req.t('sites.keyReissueConfirm') })
-    const { site: row, secret } = await sites.reissueSecret(site.id, req.user.sub)
+    // loadOwnerSite admitted the primary owner or a co-owner; the row is the site's.
+    const { site: row, secret } = await sites.reissueSecret(site.id, site.user_id)
     events.record({
       siteId: site.id, kind: 'policy', severity: 'warning',
       ...i18nTitle('sites.events.keyReissued', null, { by: req.user?.sub || null }),

@@ -5,7 +5,7 @@
   "siteAndTokenRequired": "Site ID and invitation token are required.",
   "ownerOnly": "Only the site owner can manage members.",
   "invalidEmail": "The email address is not valid.",
-  "invalidInviteRole": "An invitation's role must be admin or view-only.",
+  "invalidInviteRole": "An invitation's role must be owner, admin or view-only.",
   "alreadyMember": "This user is already a member of the site.",
   "testSiteAccountLimit": "This test site allows the owner and one team member. Remove the current member before adding another account.",
   "wordpressAccessUnavailable": "WordPress verification is unavailable for this address. Check that the plugin is connected to this panel.",
@@ -20,7 +20,7 @@
   "youAreMember": "You are already a member of this site.",
   "inviteSpent": "This invitation has already been used.",
   "inviteNotFound": "No invitation with this ID was found.",
-  "invalidRole": "The role must be admin or view-only.",
+  "invalidRole": "The role must be owner, admin or view-only.",
   "memberNotFound": "No member with this ID was found.",
   "role": {
     "owner": "Owner",
@@ -38,5 +38,6 @@
     "validity": "This link is valid for {days} days and can be used only once.",
     "linkText": "Open this link to join the site. If you already have an account you sign in; otherwise you register with this same email:",
     "linkHtml": "<a href=\"{link}\">Open the invitation</a>. If you already have an account you will sign in; otherwise you will register with this same email."
-  }
+  },
+  "primaryOwnerOnly": "Only the site's primary owner can grant or remove the owner role."
 }

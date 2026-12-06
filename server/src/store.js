@@ -498,11 +498,11 @@ export const sites = {
   async setAuthority(id, userId, authority) {
     const row = await one(
       `UPDATE sites SET authority = $3 WHERE id = $1 AND (
-        user_id = $2 OR ($4::boolean AND EXISTS (
+        user_id = $2 OR EXISTS (
           SELECT 1 FROM team_members tm
-          WHERE tm.site_id = sites.id AND tm.user_id = $2
-            AND tm.status = 'active' AND tm.role = 'admin'
-        ))
+          WHERE tm.site_id = sites.id AND tm.user_id = $2 AND tm.status = 'active'
+            AND (tm.role = 'owner' OR ($4::boolean AND tm.role = 'admin'))
+        )
       ) RETURNING *`,
       [id, userId, authority, isAuthorityDelegate(id, userId)]
     )
@@ -619,11 +619,32 @@ const publicInvitation = (i, locale) => i && ({
   expiresAt: Number(i.expires_at),
 })
 
+/**
+ * The site row for someone who owns it: the primary owner (`sites.user_id`)
+ * or a co-owner (an active team_members row with role 'owner'). Co-owners
+ * manage the site and its team like the primary owner; only the primary
+ * owner may grant or take away the owner role itself (`isPrimary`).
+ */
 async function requireSiteOwner(siteId, userId) {
-  const site = await one('SELECT id, user_id, name, title FROM sites WHERE id = $1', [siteId])
+  const site = await one(
+    `SELECT s.id, s.user_id, s.name, s.title, s.created_at,
+            (s.user_id = $2) AS is_primary,
+            EXISTS (
+              SELECT 1 FROM team_members tm
+               WHERE tm.site_id = s.id AND tm.user_id = $2
+                 AND tm.status = 'active' AND tm.role = 'owner'
+            ) AS is_co_owner
+       FROM sites s WHERE s.id = $1`,
+    [siteId, userId]
+  )
   if (!site) throw httpError(404, 'common.siteMissing')
-  if (site.user_id !== userId) throw httpError(403, 'team.ownerOnly')
-  return site
+  if (!site.is_primary && !site.is_co_owner) throw httpError(403, 'team.ownerOnly')
+  return { id: site.id, user_id: site.user_id, name: site.name, title: site.title, created_at: site.created_at, isPrimary: site.is_primary === true }
+}
+
+/** Granting, changing or removing the owner role is the primary owner's alone. */
+function requirePrimaryOwner(site) {
+  if (!site.isPrimary) throw httpError(403, 'team.primaryOwnerOnly')
 }
 
 async function checkTestSiteCapacity(runQuery, host, joiningUserId = null) {
@@ -672,7 +693,10 @@ async function lookupTeamInvitation(rawToken, locale) {
     `SELECT i.site_id, i.email, i.role, i.expires_at, s.name AS site_name, s.title AS site_title
        FROM invitations i JOIN sites s ON s.id = i.site_id
       WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $2
-        AND s.status <> 'deleted' AND i.inviter_id = s.user_id`,
+        AND s.status <> 'deleted' AND (i.inviter_id = s.user_id OR (i.role <> 'owner' AND EXISTS (
+                SELECT 1 FROM team_members ci
+                 WHERE ci.site_id = s.id AND ci.user_id = i.inviter_id
+                   AND ci.status = 'active' AND ci.role = 'owner')))`,
     [inviteTokenHash(rawToken), Date.now()]
   )
   if (!row) return { state: 'gone' }
@@ -704,7 +728,10 @@ async function acceptTeamInvitation(rawToken, user, { siteId = null, locale } = 
          FROM invitations i JOIN sites s ON s.id = i.site_id
         WHERE i.token_hash = $1 AND ($2::text IS NULL OR i.site_id = $2)
           AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > $3
-          AND s.status <> 'deleted' AND i.inviter_id = s.user_id
+          AND s.status <> 'deleted' AND (i.inviter_id = s.user_id OR (i.role <> 'owner' AND EXISTS (
+                SELECT 1 FROM team_members ci
+                 WHERE ci.site_id = s.id AND ci.user_id = i.inviter_id
+                   AND ci.status = 'active' AND ci.role = 'owner')))
         FOR UPDATE OF i FOR SHARE OF s`,
       [tokenHash, siteId, Date.now()]
     )
@@ -846,9 +873,9 @@ export const team = {
               u.name, u.email
          FROM team_members tm
          LEFT JOIN users u ON u.id = tm.user_id
-        WHERE tm.site_id = $1 AND tm.status = 'active' AND tm.role <> 'owner'
+        WHERE tm.site_id = $1 AND tm.status = 'active' AND tm.user_id IS DISTINCT FROM $2
         ORDER BY tm.created_at DESC`,
-      [siteId]
+      [siteId, site.user_id]
     )
 
     const invitationRows = await all(
@@ -872,6 +899,8 @@ export const team = {
       }, locale),
       members: memberRows.map((m) => publicMember(m, locale)),
       invitations: invitationRows.map((i) => publicInvitation(i, locale)),
+      // Who is looking: the primary owner may also grant/remove co-owners.
+      viewer: { isPrimaryOwner: site.isPrimary, canManageOwners: site.isPrimary },
     }
   },
 
@@ -887,9 +916,10 @@ export const team = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
       throw httpError(400, 'team.invalidEmail')
     }
-    if (!VALID_ROLES.includes(role) || role === 'owner') {
+    if (!VALID_ROLES.includes(role)) {
       throw httpError(400, 'team.invalidInviteRole')
     }
+    if (role === 'owner') requirePrimaryOwner(site)
 
     const existingUser = await one(
       'SELECT id, lang FROM users WHERE email = $1 OR email_canonical = $2 ORDER BY (email = $1) DESC LIMIT 1',
@@ -901,7 +931,7 @@ export const team = {
           WHERE site_id = $1 AND user_id = $2 AND status = 'active'`,
         [siteId, existingUser.id]
       )
-      if (already) throw httpError(409, 'team.alreadyMember')
+      if (already || existingUser.id === site.user_id) throw httpError(409, 'team.alreadyMember')
     }
     await checkTestSiteCapacity(query, twoAccountHost(site.name), existingUser?.id)
 
@@ -977,12 +1007,14 @@ export const team = {
 
   /** Owner cancels a pending invitation. */
   async revoke(siteId, ownerId, invitationId) {
-    await requireSiteOwner(siteId, ownerId)
+    const site = await requireSiteOwner(siteId, ownerId)
+    // An owner invitation is the primary owner's to withdraw, like the role.
     const row = await one(
       `UPDATE invitations SET revoked_at = $3
         WHERE id = $1 AND site_id = $2 AND used_at IS NULL AND revoked_at IS NULL
+          AND (role <> 'owner' OR $4::boolean)
        RETURNING *`,
-      [invitationId, siteId, Date.now()]
+      [invitationId, siteId, Date.now(), site.isPrimary]
     )
     if (!row) throw httpError(404, 'team.inviteNotFound')
     return { ok: true }
@@ -990,19 +1022,27 @@ export const team = {
 
   /** Owner changes a member's role. */
   async updateRole(siteId, ownerId, memberId, role, locale) {
-    await requireSiteOwner(siteId, ownerId)
-    if (!VALID_ROLES.includes(role) || role === 'owner') {
+    const site = await requireSiteOwner(siteId, ownerId)
+    if (!VALID_ROLES.includes(role)) {
       throw httpError(400, 'team.invalidRole')
     }
+    const current = await one(
+      `SELECT role, user_id FROM team_members
+        WHERE id = $1 AND site_id = $2 AND status = 'active' AND user_id IS DISTINCT FROM $3`,
+      [memberId, siteId, site.user_id]
+    )
+    if (!current) throw httpError(404, 'team.memberNotFound')
+    if (role === 'owner' || current.role === 'owner') requirePrimaryOwner(site)
     // Four values were bound for three placeholders: a Date.now() sat at $3 for
     // an updated_at column team_members does not have. PostgreSQL cannot infer a
     // type for a parameter the statement never references, so it rejected the
     // whole UPDATE and every role change returned 500.
     const row = await one(
       `UPDATE team_members SET role = $3
-        WHERE id = $1 AND site_id = $2 AND status = 'active' AND role <> 'owner'
+        WHERE id = $1 AND site_id = $2 AND status = 'active' AND user_id IS DISTINCT FROM $4
+          AND (role <> 'owner' OR $5::boolean)
        RETURNING *`,
-      [memberId, siteId, role]
+      [memberId, siteId, role, site.user_id, site.isPrimary]
     )
     if (!row) throw httpError(404, 'team.memberNotFound')
     const user = await one('SELECT name, email FROM users WHERE id = $1', [row.user_id])
@@ -1011,12 +1051,20 @@ export const team = {
 
   /** Owner removes a member from the site. */
   async removeMember(siteId, ownerId, memberId) {
-    await requireSiteOwner(siteId, ownerId)
+    const site = await requireSiteOwner(siteId, ownerId)
+    const current = await one(
+      `SELECT role FROM team_members
+        WHERE id = $1 AND site_id = $2 AND status = 'active' AND user_id IS DISTINCT FROM $3`,
+      [memberId, siteId, site.user_id]
+    )
+    if (!current) throw httpError(404, 'team.memberNotFound')
+    if (current.role === 'owner') requirePrimaryOwner(site)
     const row = await one(
       `UPDATE team_members SET status = 'removed'
-        WHERE id = $1 AND site_id = $2 AND status = 'active' AND role <> 'owner'
+        WHERE id = $1 AND site_id = $2 AND status = 'active' AND user_id IS DISTINCT FROM $3
+          AND (role <> 'owner' OR $4::boolean)
        RETURNING *`,
-      [memberId, siteId]
+      [memberId, siteId, site.user_id, site.isPrimary]
     )
     if (!row) throw httpError(404, 'team.memberNotFound')
     return { ok: true }
