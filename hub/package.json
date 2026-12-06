@@ -1,7 +1,7 @@
 {
   "name": "digiwp-hub",
   "private": true,
-  "version": "0.15.0",
+  "version": "0.15.1",
   "type": "module",
   "description": "DigiWP Ai Support — the hub UI (React) that manages many WordPress sites through your server and the WP Agentra connector.",
   "scripts": {

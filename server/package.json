@@ -1,6 +1,6 @@
 {
   "name": "digiwp-server",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "private": true,
   "type": "module",
   "description": "DigiWP Ai Support — the واسط server. Sits between the hub UI and the WP Agentra connectors, relaying HMAC-signed commands to managed sites.",

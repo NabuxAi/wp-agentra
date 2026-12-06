@@ -53,7 +53,11 @@ AI/MCP client --------------------------------> WordPress plugin directly
      the 2026-09-29 smart-design wave (seven Gutenberg block / Elementor
      tools, `3.9.0`) and the 2026-09-28 transactional safe-update pipeline
      (P0.4).
-   - 153 advertised tools: 17 initial tools, 79 generated CRUD tools, and 57
+   - 154 advertised tools: 17 initial tools, 79 generated CRUD tools, and 58
+     (`3.9.9` adds `request_upload`: a one-time, 15-minute upload URL on the
+     site for a plugin or theme ZIP, verified by size and SHA-256;
+     `install_plugin` / `install_theme` take its `upload_id`; the public
+     `/upload/<id>` route authenticates by the URL token)
      appended tools (including the two `3.9.5` file tools and seven `3.9.0` design
      tools: `list_block_types`, `render_blocks`, `create_block_page`,
      `append_blocks`, `list_elementor_widgets`, `elementor_page_create`,
@@ -1584,7 +1588,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.15.0** (temporary MCP permission to create post drafts, 2026-11-30), shared by `hub/package.json` and
+- Current platform version: **0.15.1** (plugin 3.9.9 `request_upload` classified in `authority.js`, 2026-12-06), shared by `hub/package.json` and
 
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a
