@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { raw, Router } from 'express'
 import { config, publicApiBase } from '../config.js'
 import { sites } from '../store.js'
 import { siteData } from '../seed.js'
@@ -12,7 +12,7 @@ import * as assistant from '../assistant.js'
 import { generateDesign, createDesignDraft, designStudioReady, DesignStudioError } from '../design-studio.js'
 import { inspectBuilders } from '../design-builders.js'
 import * as conversations from '../conversations.store.js'
-import { isSensitive, isYoloTool, AUTHORITY_LEVELS, SENSITIVE_SET, SENSITIVE_TOOLS, localizeReason } from '../authority.js'
+import { classify, isSensitive, isYoloTool, AUTHORITY_LEVELS, SENSITIVE_SET, SENSITIVE_TOOLS, localizeReason } from '../authority.js'
 // The backup-download capability token is minted here (`/backups/:id/token`).
 // Its import was missing, so the mint route 500'd for everyone — the
 // owner-only gate answered 403/200 correctly, but a successful mint never
@@ -28,6 +28,7 @@ import { runOffsiteBackup } from '../offsite-backups.runner.js'
 import * as monitorsStore from '../monitors.store.js'
 import { t, errorMessage, formatNumber, httpError, i18nMiddleware } from '../i18n.js'
 import { eventTitle, i18nTitle } from '../event-text.js'
+import { MAX_THEME_UPLOAD, ThemeArchiveError, prepareThemeArchive, withThemeDownload } from '../theme-archives.js'
 
 const router = Router()
 // Idempotent with the app-level middleware; keeps req.t/req.locale present
@@ -1425,10 +1426,10 @@ async function approveProposal(req, res, site, proposalId) {
   }
   const claimed = await proposals.resolve(site.id, proposalId, 'approved', { by: req.user.sub })
   if (!claimed) return res.status(409).json({ ok: false, code: 'proposal_already_settled', message: req.t('sites.proposalSettled') })
-  return relayPanelAction(req, res, site, claimed.tool, claimed.args, true, claimed)
+  return relayPanelAction(req, res, site, claimed.tool, claimed.args, true, { claimed })
 }
 
-async function relayPanelAction(req, res, site, op, args, approved, claimed = null) {
+async function relayPanelAction(req, res, site, op, args, approved, { claimed = null, auditArgs = args } = {}) {
   let result
   try {
     result = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, op, args)
@@ -1452,7 +1453,7 @@ async function relayPanelAction(req, res, site, op, args, approved, claimed = nu
     const logged = events.record({
       siteId: site.id, kind: 'action', severity: 'info',
       ...i18nTitle('sites.events.sensitiveRan', { op }, {
-        op, approved, ...(claimed ? { proposalId: claimed.id, by: req.user.sub } : { args }),
+        op, approved, ...(claimed ? { proposalId: claimed.id, by: req.user.sub } : { args: auditArgs }),
       }),
     })
     if (claimed) await logged
@@ -1460,6 +1461,16 @@ async function relayPanelAction(req, res, site, op, args, approved, claimed = nu
   }
   return res.json({ ok: true, relayed: true, result })
 }
+
+router.get('/sites/:id/tool-catalog', async (req, res, next) => {
+  try {
+    const site = await loadSite(req, res)
+    if (!site) return
+    if (!config.live || !site.paired || !site.url || !site.secret) return res.status(409).json({message: 'Site connector is not live or paired'})
+    const tools = await connector.listTools({url:site.url, secret:site.secret, siteKey:site.site_key})
+    res.json({role:req.siteRole, authority:site.authority, tools:tools.map(({name,description,inputSchema})=>({name,description,inputSchema,kind:classify(name)}))})
+  } catch(e) {next(e)}
+})
 
 router.post('/sites/:id/actions', async (req, res, next) => {
   try {
@@ -1483,6 +1494,53 @@ router.post('/sites/:id/actions', async (req, res, next) => {
     }
     res.json({ ok: true, relayed: false, action: op, note: req.t('sites.simulated') })
   } catch (e) { next(e) }
+})
+
+const themeUploads = new Set()
+const readThemeUpload = raw({ type: 'application/zip', limit: MAX_THEME_UPLOAD, inflate: false })
+
+router.post('/sites/:id/theme-upload', async (req, res, next) => {
+  let site
+  try {
+    site = await loadManagerSite(req, res)
+    if (!site) return
+    if (!config.live || !site.paired || !site.url || !site.secret) {
+      return res.status(409).json({ message: req.t('common.siteNotPairedYet') })
+    }
+    if (req.query.approved !== 'true') {
+      return res.status(202).json({ ok: false, requiresApproval: true, message: req.t('sites.needsApproval') })
+    }
+    if (!req.is('application/zip')) {
+      return res.status(415).json({ code: 'invalid_zip', message: 'Choose a WordPress theme ZIP.' })
+    }
+    if (themeUploads.has(site.id) || themeUploads.size >= 4) {
+      return res.status(409).json({ code: 'upload_busy', message: 'A theme upload is in progress. Try again in a moment.' })
+    }
+  } catch (error) {
+    return next(error)
+  }
+
+  themeUploads.add(site.id)
+  try {
+    await new Promise((resolve, reject) => readThemeUpload(req, res, error => error ? reject(error) : resolve()))
+    const theme = await prepareThemeArchive(req.body)
+    req.body = undefined
+    const base = publicApiBase(req)
+    return await withThemeDownload(base, theme, zipUrl => relayPanelAction(
+      req, res, site, 'install_theme', { zip_url: zipUrl, activate: false }, true,
+      { auditArgs: { source: 'upload', theme: theme.slug, activate: false } }
+    ))
+  } catch (error) {
+    if (error.type === 'entity.too.large') {
+      return res.status(413).json({ code: 'zip_limits', message: 'The ZIP must be 16 MB or smaller.' })
+    }
+    if (error instanceof ThemeArchiveError) {
+      return res.status(error.status).json({ code: error.code, message: error.message })
+    }
+    return next(error)
+  } finally {
+    themeUploads.delete(site.id)
+  }
 })
 
 // Design Studio: authenticated live-site adapters, no theme mutations.

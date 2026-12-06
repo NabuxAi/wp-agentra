@@ -41,6 +41,7 @@ const Conflict = lazy(() => import('./pages/site/Conflict.jsx'))
 const Speed = lazy(() => import('./pages/site/Speed.jsx'))
 const Hosting = lazy(() => import('./pages/site/Hosting.jsx'))
 const Settings = lazy(() => import('./pages/site/Settings.jsx'))
+const SiteTools = lazy(() => import('./pages/site/SiteTools.jsx'))
 // مانیتورهای دسترس‌پذیری — «بررسی دسترسی HTTP، نه سفر کاربری/پرداخت»
 const Monitors = lazy(() => import('./pages/site/Monitors.jsx'))
 // E · payment
@@ -125,6 +126,7 @@ export default function App() {
         <Route path="monitors" element={<Monitors />} />
         <Route path="hosting" element={<Hosting />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="tools" element={<SiteTools />} />
       </Route>
 
       {/* E · payment */}

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 
 import { i18nMiddleware, errorMessage } from './i18n.js'
 import express from 'express'
+import { downloadThemePackage } from './theme-archives.js'
 import cors from 'cors'
 import { config } from './config.js'
 import { requireAuth, requireAdmin, assertSecretIsReal } from './auth.js'
@@ -97,6 +98,7 @@ export function createApp() {
   app.use(i18nMiddleware)
 
   app.get('/health', (_req, res) => res.json({ ok: true, service: 'digiwp-server', live: config.live }))
+  app.get('/v1/theme-packages/:ticket.zip', downloadThemePackage)
 
   // Public: hub auth + the plugin's signed register receiver.
   app.use('/v1', authRouter)

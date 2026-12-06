@@ -8,7 +8,7 @@ import TaskNotificationBar from '../components/TaskNotificationBar.jsx'
 import Trans from '../components/Trans.jsx'
 import { TaskProvider } from '../lib/tasks.jsx'
 import { account } from '../lib/api.js'
-import { digits, t } from '../lib/i18n.js'
+import { digits, t, getLang } from '../lib/i18n.js'
 
 // Full-content states the shell itself can be in while it does not know the
 // site. None of them may borrow a status or an authority level: a missing
@@ -63,6 +63,7 @@ export default function SiteShell() {
     // Deliberately not near the top: this is the destructive one.
     { to: `${base}/rescue`, icon: 'shield-alert', label: t('shell.site.nav.rescue') },
     { to: `${base}/assistant`, icon: 'sparkles', label: t('shell.site.nav.assistant') },
+    { to: `${base}/tools`, icon: 'settings', label: getLang() === 'fa' ? 'قالب و ابزارهای سایت' : 'Themes & site tools' },
     { to: `${base}/hosting`, icon: 'server', label: t('shell.site.nav.hosting') },
     { to: `${base}/settings`, icon: 'settings', label: t('shell.site.nav.settings') },
   ]

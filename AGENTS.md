@@ -1584,7 +1584,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.15.0** (temporary MCP permission to create post drafts, 2026-11-30), shared by `hub/package.json` and
+- Current platform version: **0.16.0** (theme ZIP upload and preview, 2026-12-06), shared by `hub/package.json` and
 
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a

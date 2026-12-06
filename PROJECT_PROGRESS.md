@@ -2,6 +2,11 @@
 
 Last updated 2026-11-30 (0.15.0). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
 
+## Platform 0.16.0 - theme ZIP upload and preview
+
+- Site Tools accepts a local theme ZIP and nested theme packages. WordPress downloads the prepared archive through its existing installer.
+- The picker keeps activation as its own action. Preview opens in a new tab and provides a link if opening a tab is blocked.
+
 ## Platform 0.15.0 - temporary post draft permission
 
 - A site owner can grant a new or existing MCP token 24, 48, or 72 hours to

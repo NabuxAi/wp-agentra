@@ -192,7 +192,7 @@ export async function callTool(site, name, args = {}) {
 
     headers: { 'Content-Type': 'application/json', ...siteHeaders(site, rawBody) },
     body: rawBody,
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(name === 'install_theme' ? 45000 : 30000),
   }, { idempotent: classify(name, args) === 'read', singleAttempt: classify(name, args) !== 'read' })
   // Read as text first. A site that answers with a PHP fatal, an HTML error
   // page or an empty body is exactly the case worth diagnosing, and parsing

@@ -28,19 +28,19 @@ export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localSt
 
 // `isPublic`: a route that needs no session. Its 401 (an older server, a proxy)
 // is an answer to show, never a reason to throw a visitor out to /login.
-async function http(path, { method = 'GET', body, signal, isPublic = false } = {}) {
+async function http(path, { method = 'GET', body, signal, isPublic = false, zip = false } = {}) {
   const finish = beginPending()
   try {
     const res = await fetch(`${BASE}${path}`, {
       method,
       signal,
       headers: {
-        'Content-Type': 'application/json',
+        'Content-Type': zip ? 'application/zip' : 'application/json',
         // The server answers messages (errors, labels, scope notes) in this language.
         'Accept-Language': getLang(),
         ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
       },
-      body: body != null ? JSON.stringify(body) : undefined,
+      body: zip ? body : body != null ? JSON.stringify(body) : undefined,
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -430,11 +430,13 @@ export function site(siteId) {
       (token) => mock.acceptInvitation(siteId, token),
       (token) => http('/team/invitations/accept', { method: 'POST', body: { siteId, token } })
     ),
+    toolCatalog: (signal) => http(p('/tool-catalog'), { signal }),
+    uploadTheme: (file, signal) => http(p('/theme-upload?approved=true'), { method: 'POST', body: file, signal, zip: true }),
     // A guarded action = a command your server relays to the connector.
     // Sensitive actions ALWAYS require approval regardless of authority level.
     runAction: call(
       (action, payload) => mock.runAction(siteId, action, payload),
-      (action, payload) => http(p('/actions'), { method: 'POST', body: { action, ...payload } })
+      (action, payload, signal) => http(p('/actions'), { method: 'POST', body: { action, ...payload }, signal })
     ),
     ask: call(
       (message) => mock.askGuardian(siteId, message),
