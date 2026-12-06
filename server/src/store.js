@@ -10,6 +10,7 @@ import { sendMail } from './mailer.js'
 import { normalizeSiteAddress } from './site-address.js'
 import { canonicalEmail } from './email-identity.js'
 import { pinRoute } from './peer-relay.js'
+import { isAuthorityDelegate } from './authority-delegates.js'
 
 const twoAccountHosts = new Set(['clashroyale.ir', 'bodogame.com'])
 
@@ -496,8 +497,14 @@ export const sites = {
 
   async setAuthority(id, userId, authority) {
     const row = await one(
-      'UPDATE sites SET authority = $3 WHERE id = $1 AND user_id = $2 RETURNING *',
-      [id, userId, authority]
+      `UPDATE sites SET authority = $3 WHERE id = $1 AND (
+        user_id = $2 OR ($4::boolean AND EXISTS (
+          SELECT 1 FROM team_members tm
+          WHERE tm.site_id = sites.id AND tm.user_id = $2
+            AND tm.status = 'active' AND tm.role = 'admin'
+        ))
+      ) RETURNING *`,
+      [id, userId, authority, isAuthorityDelegate(id, userId)]
     )
     if (!row) throw httpError(404, 'common.siteMissing')
     return publicSite(row)

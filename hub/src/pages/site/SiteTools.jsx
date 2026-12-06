@@ -313,7 +313,7 @@ function SiteToolsPage({ siteId, role }) {
             disabled={busy}
             onClick={() => {
               setArchive(null)
-              setSource('https://wp.nabuxai.ir/assets/gamecity-pixel-1.1.0.zip')
+              setSource('https://wp.nabuxai.ir/assets/gamecity-pixel-1.2.0.zip')
             }}
           >{l.sample}</button>}
           {pending?.name === 'install_theme' && <p role="status">{zip.uploading}</p>}

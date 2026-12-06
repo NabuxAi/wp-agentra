@@ -61,7 +61,7 @@ export function completionsEndpoint(base) {
  * keeps a legitimate answer that merely happens to discuss JSON intact.
  */
 export function plainReply(content) {
-  const text = String(content ?? '').trim()
+  const text = String(content ?? '').replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, '').replace(/<think\b[^>]*>[\s\S]*$/gi, '').trim()
   if (!text) return ''
 
   const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/)
@@ -72,7 +72,7 @@ export function plainReply(content) {
     const parsed = JSON.parse(inner)
     for (const key of ['reply', 'answer', 'content', 'text', 'message']) {
       if (typeof parsed?.[key] === 'string' && parsed[key].trim()) {
-        return parsed[key].trim()
+        return parsed[key].replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, '').replace(/<think\b[^>]*>[\s\S]*$/gi, '').trim()
       }
     }
   } catch {
@@ -446,18 +446,44 @@ export async function answer(site, message, { maxToolSteps, locale = DEFAULT_LOC
   const proposals = []
   const ran = []
 
+  // Retry only inference, before any returned tool call is executed.
+  // Preserve the exact conversation and tool outcomes across providers.
+  const models = [...new Set([config.assistant.model,
+    ...String(process.env.ASSISTANT_FALLBACK_MODELS || 'nabu-cheap').split(',').map(s => s.trim()).filter(Boolean)])].slice(0, 2)
+  let activeModel = models[0]
   const post = async (payload) => {
-    const res = await fetch(`${completionsEndpoint(config.assistant.url)}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.assistant.key}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(30000),
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return res.json()
+    let lastError
+    const attempts = [activeModel, ...models.filter(m => m !== activeModel)]
+    for (const model of attempts) {
+      try {
+        const res = await fetch(completionsEndpoint(config.assistant.url), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${config.assistant.key}`,
+          },
+          body: JSON.stringify({ ...payload, model, max_tokens: 1024 }),
+          signal: AbortSignal.timeout(20000),
+        })
+        if (!res.ok) {
+          const error = new Error(`HTTP ${res.status}`)
+          error.retryable = [401, 403, 408, 429].includes(res.status) || res.status >= 500
+          throw error
+        }
+        const body = await res.json()
+        const choice = body?.choices?.[0]?.message
+        if (!choice || (!plainReply(choice.content) && !choice.tool_calls?.length) || (body?.choices?.[0]?.finish_reason === 'length' && !choice.tool_calls?.length)) {
+          throw new Error('empty model reply')
+        }
+        activeModel = model
+        return body
+      } catch (e) {
+        lastError = e
+        if (e.retryable === false) throw e
+        console.warn('[assistant] inference failed', model, String(e.message).slice(0, 100))
+      }
+    }
+    throw lastError
   }
 
   try {
@@ -528,10 +554,13 @@ export async function answer(site, message, { maxToolSteps, locale = DEFAULT_LOC
     // gathered, and they answer most questions people actually ask.
     return {
       reply: briefing,
-      refs,
+      refs: [...refs, ...ran.map(toolRef)],
       grounded: true,
       note: tr('assistant.notes.modelDown', { error: e.message }),
       unknown: facts.unknown,
+      authority: level,
+      ...(ran.length ? { ran } : {}),
+      ...(proposals.length ? { proposals, requiresApproval: true } : {}),
     }
   }
 }

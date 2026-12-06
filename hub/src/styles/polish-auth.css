@@ -329,3 +329,31 @@
 .dwp-mascot .ani-doodle-pause:hover, .dwp-mascot .ani-doodle-pause:focus-visible { opacity: 1; }
 @media (max-width: 380px) { .dwp-mascot { width: min(190px, 64%); } }
 .dwp-mascot .ani-doodle-pause { width: 26px !important; height: 26px !important; right: 4px !important; bottom: 4px !important; font-size: 10px !important; }
+
+/* Auth viewport: use the same ink canvas for overscroll and mobile browser gaps. */
+html:has(.dwp-authwrap), body:has(.dwp-authwrap) {
+  background: #0c101b;
+  color-scheme: dark;
+}
+#root:has(.dwp-authwrap) {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #0c101b;
+}
+.dwp-authwrap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  min-height: max(100dvh, 100svh);
+  color-scheme: dark;
+}
+.dwp-authwrap input {
+  color: var(--gd-text);
+  caret-color: var(--gd-text);
+}
+.dwp-authwrap input::placeholder { color: var(--gd-text-secondary); opacity: 1; }
+@media (max-width: 860px) {
+  .dwp-auth-main {
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  .dwp-auth-card { min-width: 0; }
+}

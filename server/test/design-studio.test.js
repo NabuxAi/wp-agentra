@@ -37,9 +37,9 @@ function toolStub({elementor=false,wpbakery=false}={}){
   return {call,names}
 }
 const model={url:'https://vision.example/v1',key:'dummy',model:'vision'}
-test('builder selector uses nine distinct editors',()=>{
-  assert.equal(BUILDER_IDS.length,9)
-  assert.equal(new Set(BUILDER_IDS).size,9)
+test('builder selector uses twenty distinct editors',()=>{
+  assert.equal(BUILDER_IDS.length,20)
+  assert.equal(new Set(BUILDER_IDS).size,20)
 })
 test('workflow catalog contains 50 unique guided tasks in five categories',()=>{
   assert.equal(STUDIO_WORKFLOWS.length,50)
@@ -165,4 +165,19 @@ test('unknown or unavailable builder creates no draft and no provider request',a
       {callTool:call,model,modelRequest}),DesignStudioError)
     assert.ok(!names.some(v=>v.startsWith('create_')))
   } finally {config.live=live}
+})
+
+test('Flatsome UX Builder is available only on active Flatsome; other detected builders cannot fake native drafts',()=>{
+  const rows=compareBuilders([{plugin:'breakdance/plugin.php',active:true}],[],{themes:[{name:'Flatsome Child',stylesheet:'flatsome-child',active:true}]})
+  const ux=rows.find(x=>x.id==='ux_builder')
+  assert.equal(ux.available,true)
+  assert.equal(ux.experimental,true)
+  assert.equal(rows.find(x=>x.id==='breakdance').available,false)
+  assert.equal(compareBuilders([],[],{themes:[{name:'Flatsome',active:false}]}).find(x=>x.id==='ux_builder').available,false)
+  const payload=createBuilderPayload('ux_builder',plan)
+  assert.equal(payload.tool,'create_pages')
+  assert.equal(payload.args.status,'draft')
+  assert.ok(payload.args.content.includes('[section][row][col'))
+  assert.ok(!createBuilderPayload('ux_builder',{...plan,hero:{...plan.hero,headline:'[bad]<script>x</script>'}}).args.content.includes('[bad]'))
+  assert.throws(()=>createBuilderPayload('breakdance',plan),DesignStudioError)
 })

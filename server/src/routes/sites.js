@@ -1,6 +1,7 @@
 import { raw, Router } from 'express'
 import { config, publicApiBase } from '../config.js'
 import { sites } from '../store.js'
+import { canManageAuthority } from '../authority-delegates.js'
 import { siteData } from '../seed.js'
 import * as connector from '../connector.js'
 import { checkReach } from '../reachability.js'
@@ -692,14 +693,17 @@ router.post('/sites/:id/rescue/:step', async (req, res, next) => {
  */
 router.patch('/sites/:id/authority', async (req, res, next) => {
   try {
-    const site = await loadOwnerSite(req, res)
+    const site = await loadSite(req, res)
     if (!site) return
+    if (!canManageAuthority(site.id, req.user.sub, req.siteRole)) {
+      return res.status(403).json({ message: req.t('common.ownerOnly') })
+    }
     const level = String(req.body?.authority || '')
     if (!AUTHORITY_LEVELS.includes(level)) {
       return res.status(400).json({ message: req.t('sites.invalidAuthority') })
     }
     const saved = await sites.setAuthority(site.id, req.user.sub, level)
-    await events.record({ siteId: site.id, kind: 'action', severity: 'info', title: 'Site authority changed', detail: { from: site.authority, to: saved.authority, by: req.user.sub } })
+    await events.record({ siteId: site.id, kind: 'action', severity: 'info', title: 'Site authority changed', detail: { from: site.authority, to: saved.authority, by: req.user.sub, role: req.siteRole } })
     res.json({ authority: saved.authority })
   } catch (e) { next(e) }
 })

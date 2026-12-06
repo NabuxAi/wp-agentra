@@ -11,9 +11,30 @@ const LABELS={
   divi:'Divi Builder',
   beaver:'Beaver Builder',
   oxygen:'Oxygen Builder',
+  ux_builder:'UX Builder (Flatsome)',
+  avada:'Avada / Fusion Builder',
+  breakdance:'Breakdance',
+  brizy:'Brizy',
+  siteorigin:'SiteOrigin Page Builder',
+  thrive:'Thrive Architect',
+  themify:'Themify Builder',
+  cornerstone:'Cornerstone',
+  kadence:'Kadence Blocks',
+  spectra:'Spectra',
+  generateblocks:'GenerateBlocks',
   custom:'Custom HTML (WordPress block)',
 }
 const DETECT=[
+  ['avada',/^(fusion-builder|avada-builder)\//i],
+  ['breakdance',/^breakdance\//i],
+  ['brizy',/^brizy\//i],
+  ['siteorigin',/^siteorigin-panels\//i],
+  ['thrive',/^thrive-visual-editor\//i],
+  ['themify',/^themify-builder\//i],
+  ['cornerstone',/^cornerstone\//i],
+  ['kadence',/^kadence-blocks\//i],
+  ['spectra',/^ultimate-addons-for-gutenberg\//i],
+  ['generateblocks',/^generateblocks\//i],
   ['elementor',/elementor\/elementor\.php$/i],
   ['wpbakery',/(?:js_composer\/js_composer\.php|wpbakery\/)/i],
   ['visual_composer',/visualcomposer\/|visual-composer\/|visual_composer\//i],
@@ -23,7 +44,7 @@ const DETECT=[
   ['oxygen',/oxygen\/|oxygen-builder\//i],
 ]
 export const BUILDER_IDS=Object.freeze(Object.keys(LABELS))
-const verified={gutenberg:true,elementor:true,wpbakery:true,custom:true}
+const verified={gutenberg:true,elementor:true,wpbakery:true,ux_builder:true,custom:true}
 function parseTool(result){
   if(result?.isError) throw new DesignStudioError('WordPress connector returned an error.',502)
   const text=result?.content?.find?.(v=>v.type==='text')?.text
@@ -35,7 +56,8 @@ export function compareBuilders(plugins=[],widgets=[],opts={}){
   const present=new Set(DETECT.filter(([,re])=>active.some(x=>re.test(x.plugin||''))).map(([id])=>id))
   const themes=(opts.themes||[]).filter(t=>t.active)
   for(const theme of themes) {
-    const tag=String(theme.stylesheet||'')+' '+String(theme.name||'')
+    const tag=String(theme.stylesheet||'')+' '+String(theme.name||'')+' '+String(theme.template||'')
+    if(/(?:^|[\s_-])flatsome(?:$|[\s_-])/i.test(tag))present.add('ux_builder')
     if(/bricks/i.test(tag))present.add('bricks')
     if(/divi/i.test(tag))present.add('divi')
     if(/oxygen/i.test(tag))present.add('oxygen')
@@ -46,6 +68,7 @@ export function compareBuilders(plugins=[],widgets=[],opts={}){
     gutenberg:opts.gutenberg!==false,
     elementor:canElementor,
     wpbakery:present.has('wpbakery'),
+    ux_builder:present.has('ux_builder'),
     custom:opts.gutenberg!==false&&opts.html!==false,
   }
   return BUILDER_IDS.map(id=>{
@@ -53,19 +76,20 @@ export function compareBuilders(plugins=[],widgets=[],opts={}){
     const supported=Boolean(verified[id])
     const usable=Boolean(available[id])
     const native=present.has(id)
-    const fidelity=id==='custom'?80:id==='elementor'?86:id==='wpbakery'?68:id==='gutenberg'?73:60
-    const editability=id==='elementor'?95:id==='gutenberg'?95:id==='wpbakery'?83:id==='custom'?45:75
-    const maintainability=id==='gutenberg'?98:id==='custom'?68:id==='elementor'?78:id==='wpbakery'?55:65
+    const fidelity=id==='custom'?80:id==='elementor'?86:id==='ux_builder'?72:id==='wpbakery'?68:id==='gutenberg'?73:60
+    const editability=id==='elementor'?95:id==='gutenberg'?95:id==='ux_builder'?86:id==='wpbakery'?83:id==='custom'?45:75
+    const maintainability=id==='gutenberg'?98:id==='custom'?68:id==='elementor'?78:id==='ux_builder'?65:id==='wpbakery'?55:65
     const fit=native?20:id==='gutenberg'?8:0
     const score=Math.min(100,Math.round(fidelity*.4+editability*.3+maintainability*.3+fit))
     return {id,label:LABELS[id],installed,supported,available:usable,
-      experimental:id==='wpbakery',score,criteria:{visualFidelity:fidelity,editability,maintainability},
+      experimental:['wpbakery','ux_builder'].includes(id),score,criteria:{visualFidelity:fidelity,editability,maintainability},
       reason:!installed?'Not installed on this WordPress site':!supported?
         'Detected but requires a native verified adapter; no fake direct-write support':
         id==='elementor'&&!canElementor?'Required widgets not available from the connected Elementor site':
+        id==='ux_builder'?'Experimental Flatsome shortcode draft; verify in UX Builder before publishing':
         id==='wpbakery'?'Experimental shortcode draft only; verify in WPBakery editor before publishing':
         usable?'Creates a draft without changing the live theme':'WordPress block tools unavailable',
-      tool:id==='elementor'?'elementor_page_create':id==='wpbakery'?'create_pages':'create_block_page',
+      tool:id==='elementor'?'elementor_page_create':['wpbakery','ux_builder'].includes(id)?'create_pages':'create_block_page',
     }
   }).sort((a,b)=>Number(b.available)-Number(a.available)||b.score-a.score)
 }
@@ -143,11 +167,24 @@ export function toWPBakeryShortcodes(input){
   }
   return all.join('\n')
 }
+export function toUXBuilderShortcodes(input){
+  const p=normalizePlan(input)
+  const esc=v=>safe(v).replace(/\[/g,'&#91;').replace(/\]/g,'&#93;')
+  const wrap=body=>'[section][row][col span="12" span__sm="12"][ux_text]'+body+'[/ux_text][/col][/row][/section]'
+  let hero='<h1>'+esc(p.hero.headline)+'</h1>'
+  if(p.hero.eyebrow)hero='<p><strong>'+esc(p.hero.eyebrow)+'</strong></p>'+hero
+  if(p.hero.description)hero+='<p>'+esc(p.hero.description)+'</p>'
+  if(p.hero.cta)hero+='<p><strong>'+esc(p.hero.cta)+'</strong></p>'
+  return [wrap(hero),...p.sections.map(s=>wrap('<h2>'+esc(s.heading)+'</h2><p>'+esc(s.description)+'</p>'+
+    (s.bullets.length?'<ul>'+s.bullets.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ul>':'')))].join('\n')
+}
 export function createBuilderPayload(builder,plan){
+  if(builder==='ux_builder')return {tool:'create_pages',args:{title:plan.title,status:'draft',content:toUXBuilderShortcodes(plan)}}
   if(builder==='elementor')return {tool:'elementor_page_create',args:{title:plan.title,status:'draft',sections:toElementorSections(plan)}}
   if(builder==='wpbakery')return {tool:'create_pages',args:{title:plan.title,status:'draft',content:toWPBakeryShortcodes(plan)}}
   if(builder==='custom')return {tool:'create_block_page',args:{title:plan.title,status:'draft',post_type:'page',
     specs:[{name:'core/html',content:'<div class="digiwp-custom-page"><h1>'+safe(plan.hero.headline)+'</h1><p>'+
       safe(plan.hero.description)+'</p>'+plan.sections.map(s=>'<section><h2>'+safe(s.heading)+'</h2><p>'+safe(s.description)+'</p></section>').join('')+'</div>'}]}}
+  if(builder!=='gutenberg')throw new DesignStudioError('No native adapter available for this builder.',409)
   return {tool:'create_block_page',args:{title:plan.title,status:'draft',post_type:'page',specs:toBlockSpecs(plan)}}
 }
