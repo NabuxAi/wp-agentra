@@ -2,6 +2,11 @@
 
 Last updated 2026-11-30 (0.15.0). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
 
+## Platform 0.16.1 - plugin 3.9.7 direct ZIP upload
+
+- Plugin `3.9.7` adds `request_upload`: a one-time upload URL on the site, so `install_theme` / `install_plugin` can take a ZIP from a computer through MCP (`upload_id`) without a public URL. The hub classifies it as mutating.
+- `cb_fs()` no longer keeps a half-initialised filesystem object after a failed connection.
+
 ## Platform 0.16.0 - theme ZIP upload and preview
 
 - Site Tools accepts a local theme ZIP and nested theme packages. WordPress downloads the prepared archive through its existing installer.

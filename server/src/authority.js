@@ -86,6 +86,7 @@ export const MUTATING_TOOLS = Object.freeze([
   'delete_meta',
   'install_plugin',
   'install_theme',
+  'request_upload',
   'write_file',
   'create_block_page',
   'elementor_page_create',

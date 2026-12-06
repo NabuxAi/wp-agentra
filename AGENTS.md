@@ -43,7 +43,12 @@ AI/MCP client --------------------------------> WordPress plugin directly
      Connector Mode.
    - PHP 7.4+ / WordPress 5.6+ target.
    - Version at baseline: `3.7.4`.
-   - Release source: `3.9.6` (2026-11-23) lets each site configure a private
+   - Release source: `3.9.7` (2026-12-06, not yet released or deployed) adds
+     `request_upload`: a one-time, 15-minute upload URL on the site for a plugin
+     or theme zip, checked against the declared size and SHA-256 and kept in
+     `cb_backup_dir()`; `install_plugin` / `install_theme` take its `upload_id`.
+     The route `/upload/<id>` is public by design and authenticates by the
+     URL token (only its hash is stored). Earlier: `3.9.6` (2026-11-23) lets each site configure a private
      directory on the edit target's mount. Version `3.9.5` added backed-up file
      edits and guarded restoration. In `3.9.4`, signed hub requests that fail
      answer a named reason (`cb_signature_invalid`, `cb_signature_expired`,
@@ -53,8 +58,8 @@ AI/MCP client --------------------------------> WordPress plugin directly
      the 2026-09-29 smart-design wave (seven Gutenberg block / Elementor
      tools, `3.9.0`) and the 2026-09-28 transactional safe-update pipeline
      (P0.4).
-   - 153 advertised tools: 17 initial tools, 79 generated CRUD tools, and 57
-     appended tools (including the two `3.9.5` file tools and seven `3.9.0` design
+   - 154 advertised tools: 17 initial tools, 79 generated CRUD tools, and 58
+     appended tools (including `request_upload` from `3.9.7`, the two `3.9.5` file tools and seven `3.9.0` design
      tools: `list_block_types`, `render_blocks`, `create_block_page`,
      `append_blocks`, `list_elementor_widgets`, `elementor_page_create`,
      `elementor_section_append`). Baseline count checked on 2026-09-29; the
@@ -1584,7 +1589,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.16.0** (theme ZIP upload and preview, 2026-12-06), shared by `hub/package.json` and
+- Current platform version: **0.16.1** (plugin 3.9.7 `request_upload` classified in `authority.js`, 2026-12-06), shared by `hub/package.json` and
 
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a
