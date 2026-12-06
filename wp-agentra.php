@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.8
+ * Version: 3.9.9
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.8' );
+define( 'CB_VERSION', '3.9.9' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -77,6 +77,11 @@ function cb_fs() {
 	// Empty credentials: succeeds outright on the direct transport, which is
 	// what almost every host uses, and fails cleanly on the others.
 	if ( ! WP_Filesystem() ) {
+		// WP_Filesystem() assigns the global before it tries to connect and returns
+		// before defining FS_CHMOD_* when the connection fails. Left in place, that
+		// half-built instance satisfies the check at the top on the next call and
+		// the first write dies on an undefined constant.
+		$wp_filesystem = null;
 		return null;
 	}
 
@@ -2311,8 +2316,9 @@ function cb_tools() {
 	$tools[] = array( 'name' => 'db_query', 'description' => 'Run a read-only SELECT query. Use {prefix} for the table prefix, e.g. "SELECT * FROM {prefix}posts LIMIT 5".', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'sql' => array( 'type' => 'string' ) ), 'required' => array( 'sql' ) ), 'op' => 'cb_op_db_query' );
 
 	// ---- Install / delete plugins & themes ----
-	$tools[] = array( 'name' => 'install_plugin', 'description' => 'Install a plugin from a wp.org slug or a zip URL; optionally activate it.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'slug' => array( 'type' => 'string' ), 'zip_url' => array( 'type' => 'string' ), 'activate' => array( 'type' => 'boolean' ) ) ), 'op' => 'cb_op_install_plugin' );
-	$tools[] = array( 'name' => 'install_theme', 'description' => 'Install a theme from a wp.org slug or a zip URL; optionally activate it.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'slug' => array( 'type' => 'string' ), 'zip_url' => array( 'type' => 'string' ), 'activate' => array( 'type' => 'boolean' ) ) ), 'op' => 'cb_op_install_theme' );
+	$tools[] = array( 'name' => 'install_plugin', 'description' => 'Install a plugin from a wp.org slug, a zip URL, or a zip sent through request_upload (upload_id); optionally activate it.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'slug' => array( 'type' => 'string' ), 'zip_url' => array( 'type' => 'string' ), 'upload_id' => array( 'type' => 'string', 'description' => 'upload_id from request_upload, once the zip has been sent to its upload_url.' ), 'activate' => array( 'type' => 'boolean' ) ) ), 'op' => 'cb_op_install_plugin' );
+	$tools[] = array( 'name' => 'install_theme', 'description' => 'Install a theme from a wp.org slug, a zip URL, or a zip sent through request_upload (upload_id); optionally activate it.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'slug' => array( 'type' => 'string' ), 'zip_url' => array( 'type' => 'string' ), 'upload_id' => array( 'type' => 'string', 'description' => 'upload_id from request_upload, once the zip has been sent to its upload_url.' ), 'activate' => array( 'type' => 'boolean' ) ) ), 'op' => 'cb_op_install_theme' );
+	$tools[] = array( 'name' => 'request_upload', 'description' => 'Get a one-time upload URL for a plugin or theme zip that is on a computer rather than at a public URL. Send the file to upload_url with HTTP PUT within 15 minutes (the result includes a ready curl command), then pass upload_id to install_theme or install_plugin. The zip is checked against the size and SHA-256 given here and is kept in private storage until it is installed.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'filename' => array( 'type' => 'string', 'description' => 'File name ending in .zip.' ), 'bytes' => array( 'type' => 'integer', 'description' => 'Exact size of the zip in bytes.' ), 'sha256' => array( 'type' => 'string', 'description' => 'SHA-256 of the zip, 64 hex characters.' ) ), 'required' => array( 'filename', 'bytes', 'sha256' ) ), 'op' => 'cb_op_request_upload' );
 	$tools[] = array( 'name' => 'delete_plugin', 'description' => 'Deactivate and delete a plugin.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'plugin' => array( 'type' => 'string' ) ), 'required' => array( 'plugin' ) ), 'op' => 'cb_op_delete_plugin' );
 	$tools[] = array( 'name' => 'delete_theme', 'description' => 'Delete an inactive theme.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'theme' => array( 'type' => 'string' ) ), 'required' => array( 'theme' ) ), 'op' => 'cb_op_delete_theme' );
 
@@ -4672,6 +4678,156 @@ function cb_upgrader_skin() {
 	return new WP_Ajax_Upgrader_Skin();
 }
 
+/* ---- Direct zip upload: request_upload -> PUT upload_url -> install_*( upload_id ) ----
+ *
+ * install_plugin and install_theme could only fetch a zip from a public URL, so
+ * a build sitting on someone's computer had to be published somewhere first.
+ * request_upload mints a one-time URL on this site instead. The URL is the
+ * credential: it is created by an authorized tool call, holds a 256-bit token
+ * of which only the hash is stored, accepts one upload of the declared size and
+ * SHA-256, and expires after 15 minutes. Nothing is unpacked or run on upload;
+ * that still takes an authorized install_* call.
+ */
+define( 'CB_UPLOAD_TTL', 900 ); // 15 minutes; a literal so the file loads without WordPress time constants.
+define( 'CB_UPLOAD_MAX_BYTES', 64 * 1024 * 1024 );
+
+function cb_upload_id( $id ) {
+	$id = strtolower( (string) $id );
+	return preg_match( '/^[a-f0-9]{32}$/', $id ) ? $id : '';
+}
+
+function cb_upload_path( $id ) {
+	$dir = cb_backup_dir();
+	return $dir ? $dir . '/cb-upload-' . $id . '.zip' : '';
+}
+
+/** Remove uploads whose record has expired, so an abandoned zip does not stay on disk. */
+function cb_upload_sweep() {
+	$dir = cb_backup_dir();
+	if ( ! $dir ) {
+		return;
+	}
+	$files = glob( $dir . '/cb-upload-*.zip' );
+	foreach ( is_array( $files ) ? $files : array() as $file ) {
+		$id = cb_upload_id( substr( basename( $file ), 10, 32 ) );
+		if ( ! $id || false === get_transient( 'cb_upload_' . $id ) ) {
+			cb_delete_file( $file );
+		}
+	}
+}
+
+function cb_upload_discard( $id ) {
+	$id = cb_upload_id( $id );
+	if ( ! $id ) {
+		return;
+	}
+	$path = cb_upload_path( $id );
+	if ( $path && file_exists( $path ) ) {
+		cb_delete_file( $path );
+	}
+	delete_transient( 'cb_upload_' . $id );
+}
+
+function cb_op_request_upload( $args ) {
+	$filename = isset( $args['filename'] ) ? sanitize_file_name( (string) $args['filename'] ) : '';
+	$bytes    = isset( $args['bytes'] ) ? (int) $args['bytes'] : 0;
+	$sha256   = isset( $args['sha256'] ) ? strtolower( trim( (string) $args['sha256'] ) ) : '';
+	if ( ! preg_match( '/\.zip$/i', $filename ) ) {
+		return new WP_Error( 'cb_upload_type', 'filename must end in .zip.' );
+	}
+	if ( $bytes < 22 || $bytes > CB_UPLOAD_MAX_BYTES ) {
+		return new WP_Error( 'cb_upload_size', 'bytes must be the exact zip size, at most ' . CB_UPLOAD_MAX_BYTES . '.' );
+	}
+	if ( ! preg_match( '/^[a-f0-9]{64}$/', $sha256 ) ) {
+		return new WP_Error( 'cb_upload_hash', 'sha256 must be the 64-character hex SHA-256 of the zip.' );
+	}
+	if ( ! cb_backup_dir() ) {
+		return new WP_Error( 'cb_upload_storage', 'This site has no writable private storage for uploads.' );
+	}
+	cb_upload_sweep();
+	$id    = bin2hex( random_bytes( 16 ) );
+	$token = bin2hex( random_bytes( 32 ) );
+	set_transient( 'cb_upload_' . $id, array(
+		'token'    => hash( 'sha256', $token ),
+		'filename' => $filename,
+		'bytes'    => $bytes,
+		'sha256'   => $sha256,
+		'status'   => 'pending',
+		'failures' => 0,
+	), CB_UPLOAD_TTL );
+	$url = add_query_arg( 'token', $token, rest_url( 'claude-bridge/v1/upload/' . $id ) );
+	return array(
+		'upload_id'  => $id,
+		'upload_url' => $url,
+		'method'     => 'PUT',
+		'expires_in' => CB_UPLOAD_TTL,
+		'curl'       => 'curl -fsS -X PUT -H "Content-Type: application/zip" --data-binary @' . $filename . ' "' . $url . '"',
+		'next'       => 'After the upload answers ok, call install_theme or install_plugin with this upload_id.',
+	);
+}
+
+/** REST callback for the one-time upload URL. The token in the URL is the only credential. */
+function cb_upload_receive( $req ) {
+	$fail = function ( $code, $message, $status ) {
+		return new WP_REST_Response( array( 'ok' => false, 'error' => $code, 'message' => $message ), $status );
+	};
+	$id  = cb_upload_id( $req['id'] );
+	$rec = $id ? get_transient( 'cb_upload_' . $id ) : false;
+	if ( ! is_array( $rec ) ) {
+		return $fail( 'cb_upload_unknown', 'Unknown or expired upload.', 404 );
+	}
+	$token = (string) $req->get_param( 'token' );
+	if ( ! hash_equals( $rec['token'], hash( 'sha256', $token ) ) ) {
+		$rec['failures'] = (int) $rec['failures'] + 1;
+		if ( $rec['failures'] >= 5 ) {
+			cb_upload_discard( $id );
+		} else {
+			set_transient( 'cb_upload_' . $id, $rec, CB_UPLOAD_TTL );
+		}
+		return $fail( 'cb_upload_token', 'Upload token does not match.', 403 );
+	}
+	if ( 'pending' !== $rec['status'] ) {
+		return $fail( 'cb_upload_used', 'This upload URL has already been used.', 409 );
+	}
+	$declared = isset( $_SERVER['CONTENT_LENGTH'] ) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
+	if ( $declared && $declared !== (int) $rec['bytes'] ) {
+		return $fail( 'cb_upload_size', 'Body size differs from the size given to request_upload.', 400 );
+	}
+	$path = cb_upload_path( $id );
+	$in   = fopen( 'php://input', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streamed binary body.
+	$out  = $path ? fopen( $path, 'wb' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streamed to private storage.
+	if ( ! $in || ! $out ) {
+		return $fail( 'cb_upload_storage', 'Could not open private storage for the upload.', 500 );
+	}
+	// One byte over the declared size is enough to know the body is wrong.
+	$written = stream_copy_to_stream( $in, $out, (int) $rec['bytes'] + 1 );
+	fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+	fclose( $out ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+	$head = (string) file_get_contents( $path, false, null, 0, 4 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file, 4 bytes.
+	if ( (int) $written !== (int) $rec['bytes'] || "PK\x03\x04" !== $head || ! hash_equals( $rec['sha256'], (string) hash_file( 'sha256', $path ) ) ) {
+		// A wrong body spends the URL: the caller asks for a new one.
+		cb_upload_discard( $id );
+		return $fail( 'cb_upload_mismatch', 'The body is not the zip described to request_upload (size, SHA-256 or format). Request a new upload.', 400 );
+	}
+	$rec['status'] = 'ready';
+	set_transient( 'cb_upload_' . $id, $rec, CB_UPLOAD_TTL );
+	return rest_ensure_response( array( 'ok' => true, 'upload_id' => $id, 'bytes' => (int) $written ) );
+}
+
+/** Path of a completed upload, or a WP_Error that says what is missing. */
+function cb_upload_ready_path( $id ) {
+	$id  = cb_upload_id( $id );
+	$rec = $id ? get_transient( 'cb_upload_' . $id ) : false;
+	if ( ! is_array( $rec ) ) {
+		return new WP_Error( 'cb_upload_unknown', 'Unknown or expired upload_id. Call request_upload again.' );
+	}
+	$path = cb_upload_path( $id );
+	if ( 'ready' !== $rec['status'] || ! $path || ! file_exists( $path ) ) {
+		return new WP_Error( 'cb_upload_pending', 'The zip has not been sent to upload_url yet.' );
+	}
+	return $path;
+}
+
 function cb_op_install_plugin( $args ) {
 	require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
@@ -4679,6 +4835,14 @@ function cb_op_install_plugin( $args ) {
 	$slug   = isset( $args['slug'] ) ? sanitize_key( $args['slug'] ) : '';
 	$zip    = isset( $args['zip_url'] ) ? esc_url_raw( $args['zip_url'] ) : '';
 	$source = $zip;
+	$upload = null;
+	if ( ! empty( $args['upload_id'] ) ) {
+		$upload = cb_upload_ready_path( $args['upload_id'] );
+		if ( is_wp_error( $upload ) ) {
+			return $upload;
+		}
+		$source = $upload;
+	}
 	if ( ! $source && $slug ) {
 		$api = plugins_api( 'plugin_information', array( 'slug' => $slug, 'fields' => array( 'sections' => false ) ) );
 		if ( is_wp_error( $api ) ) {
@@ -4687,12 +4851,16 @@ function cb_op_install_plugin( $args ) {
 		$source = $api->download_link;
 	}
 	if ( ! $source ) {
-		return new WP_Error( 'cb_need', 'Provide slug (wp.org) or zip_url.' );
+		return new WP_Error( 'cb_need', 'Provide slug (wp.org), zip_url, or upload_id from request_upload.' );
 	}
 	$upgrader = new Plugin_Upgrader( $skin );
 	ob_start();
 	$res      = $upgrader->install( $source );
 	$captured = ob_get_clean();
+	if ( $upload ) {
+		// The upgrader leaves a local package in place; an uploaded zip is single-use.
+		cb_upload_discard( $args['upload_id'] );
+	}
 	if ( is_wp_error( $res ) ) {
 		return $res;
 	}
@@ -4710,6 +4878,14 @@ function cb_op_install_theme( $args ) {
 	$slug   = isset( $args['slug'] ) ? sanitize_key( $args['slug'] ) : '';
 	$zip    = isset( $args['zip_url'] ) ? esc_url_raw( $args['zip_url'] ) : '';
 	$source = $zip;
+	$upload = null;
+	if ( ! empty( $args['upload_id'] ) ) {
+		$upload = cb_upload_ready_path( $args['upload_id'] );
+		if ( is_wp_error( $upload ) ) {
+			return $upload;
+		}
+		$source = $upload;
+	}
 	if ( ! $source && $slug ) {
 		$api = themes_api( 'theme_information', array( 'slug' => $slug, 'fields' => array( 'sections' => false ) ) );
 		if ( is_wp_error( $api ) ) {
@@ -4718,12 +4894,16 @@ function cb_op_install_theme( $args ) {
 		$source = $api->download_link;
 	}
 	if ( ! $source ) {
-		return new WP_Error( 'cb_need', 'Provide slug (wp.org) or zip_url.' );
+		return new WP_Error( 'cb_need', 'Provide slug (wp.org), zip_url, or upload_id from request_upload.' );
 	}
 	$upgrader = new Theme_Upgrader( $skin );
 	ob_start();
 	$res      = $upgrader->install( $source );
 	$captured = ob_get_clean();
+	if ( $upload ) {
+		// The upgrader leaves a local package in place; an uploaded zip is single-use.
+		cb_upload_discard( $args['upload_id'] );
+	}
 	if ( is_wp_error( $res ) ) {
 		return $res;
 	}
@@ -5509,6 +5689,15 @@ add_action( 'rest_api_init', function () {
 			}
 			return rest_ensure_response( $res );
 		},
+	) );
+
+	// One-time zip upload minted by request_upload. Public route on purpose: the
+	// machine holding the file has no MCP credential, so the token in the URL is
+	// checked in the callback instead.
+	register_rest_route( $ns, '/upload/(?P<id>[a-f0-9]{32})', array(
+		'methods'             => array( 'PUT', 'POST' ),
+		'permission_callback' => '__return_true',
+		'callback'            => 'cb_upload_receive',
 	) );
 
 	// Connector handshake check — the hub server calls this (signed) to verify pairing.
