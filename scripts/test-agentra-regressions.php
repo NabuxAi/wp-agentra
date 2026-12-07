@@ -85,4 +85,29 @@ foreach ( array( "\u{0633}", "\u{20AC}", "\u{1F680}" ) as $char ) {
 	$out = agentra_directory_utf8_cut( $text, 30000 );
 	verify( $out === str_repeat( 'a', 29999 ) && json_encode( $out ) !== false, 'UTF-8 partial character rejected' );
 }
+// Preview session: the link's token wins, a cookie carries it on site pages only, exit ends it.
+if ( ! function_exists( 'is_admin' ) ) { function is_admin() { return ! empty( $GLOBALS['is_admin'] ); } }
+if ( ! function_exists( 'wp_doing_cron' ) ) { function wp_doing_cron() { return false; } }
+if ( ! function_exists( 'rest_get_url_prefix' ) ) { function rest_get_url_prefix() { return 'wp-json'; } }
+$ok = 'Ab3dEf6hIj9kLm2nOp5q';
+verify( cb_preview_token_clean( $ok ) === $ok, 'preview token accepted' );
+foreach ( array( 'short', $ok . 'x', 'Ab3dEf6hIj9kLm2nOp5"', array( $ok ), '' ) as $bad ) {
+	verify( '' === cb_preview_token_clean( $bad ), 'malformed preview token rejected' );
+}
+$_SERVER['REQUEST_URI'] = '/shop/';
+$_GET = array(); $_COOKIE = array( CB_PREVIEW_COOKIE => $ok );
+verify( cb_preview_token() === $ok, 'cookie keeps the preview on later pages' );
+$_GET = array( 'cb_preview' => 'Zz3dEf6hIj9kLm2nOp5q' );
+verify( cb_preview_token() === 'Zz3dEf6hIj9kLm2nOp5q', 'a new link replaces the session token' );
+$_GET = array( 'cb_preview_exit' => '1' );
+verify( '' === cb_preview_token(), 'exit request previews nothing' );
+$_GET = array();
+$GLOBALS['is_admin'] = true;
+verify( '' === cb_preview_token(), 'wp-admin never switches theme from the cookie' );
+$GLOBALS['is_admin'] = false;
+$_SERVER['REQUEST_URI'] = '/wp-json/wc/store/v1/cart';
+verify( '' === cb_preview_token(), 'REST never switches theme from the cookie' );
+$_SERVER['REQUEST_URI'] = '/?rest_route=/wp/v2/posts';
+verify( '' === cb_preview_token(), 'plain-permalink REST never switches theme' );
+$_COOKIE = array();
 echo "Agentra regressions passed.\n";

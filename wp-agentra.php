@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.9
+ * Version: 3.9.10
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.9' );
+define( 'CB_VERSION', '3.9.10' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -534,7 +534,12 @@ function cb_op_preview_url( $args ) {
 	}
 	$token = wp_generate_password( 20, false );
 	set_transient( CB_PREVIEW_TRANSIENT . '_' . $token, $args['theme'], 2 * HOUR_IN_SECONDS );
-	return array( 'preview_url' => add_query_arg( 'cb_preview', $token, home_url( '/' ) ), 'expires_in' => '2 hours' );
+	return array(
+		'preview_url' => add_query_arg( 'cb_preview', $token, home_url( '/' ) ),
+		'expires_in'  => '2 hours',
+		'session'     => 'Opening the link starts a preview session in that browser: every page shows this theme until "Exit preview" is pressed or the link expires.',
+		'exit_url'    => add_query_arg( 'cb_preview_exit', '1', home_url( '/' ) ),
+	);
 }
 
 /* ---- Plugins ---- */
@@ -680,13 +685,120 @@ function cb_op_update_option( $args ) {
  * 3. DRAFT PREVIEW  — swap to the target theme for a single tokened request.
  * ========================================================================== */
 
-function cb_preview_target() {
-	if ( empty( $_GET['cb_preview'] ) ) {
+/**
+ * A preview is a session: opening the tokened link stores the token in a cookie, so the previewed theme follows the
+ * visitor to every page they open until they press "Exit preview" or the token expires (2 hours).
+ *
+ * The cookie name starts with "comment_author_" on purpose. Every common page cache (WP Fastest Cache, WP Rocket,
+ * LiteSpeed Cache, W3 Total Cache, WP Super Cache) serves no cached page to a visitor holding such a cookie, so a
+ * previewer never gets the live theme from the cache. WordPress itself only reads comment_author_{COOKIEHASH}.
+ * Pages rendered in preview are also marked not cacheable, so the preview never reaches other visitors.
+ */
+define( 'CB_PREVIEW_COOKIE', 'comment_author_cb_preview' );
+
+/** A preview token as cb_op_preview_url() makes it (20 letters/digits), or '' for anything else. */
+function cb_preview_token_clean( $raw ) {
+	return is_string( $raw ) && preg_match( '/^[A-Za-z0-9]{20}$/', $raw ) ? $raw : '';
+}
+
+/** Requests the preview session may change: site pages and their front-end calls; never wp-admin, REST, cron or XML-RPC. */
+function cb_preview_cookie_scope() {
+	if ( is_admin() || wp_doing_cron() || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ) {
 		return false;
 	}
-	$token = sanitize_text_field( wp_unslash( $_GET['cb_preview'] ) );
-	return get_transient( CB_PREVIEW_TRANSIENT . '_' . $token );
+	$path = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+	return false === strpos( $path, '/' . rest_get_url_prefix() . '/' ) && false === strpos( $path, 'rest_route=' );
 }
+
+/** The token this request previews with: the link's own token first, else the session cookie. */
+function cb_preview_token() {
+	if ( isset( $_GET['cb_preview_exit'] ) ) {
+		return '';
+	}
+	if ( isset( $_GET['cb_preview'] ) ) {
+		return cb_preview_token_clean( wp_unslash( $_GET['cb_preview'] ) );
+	}
+	if ( isset( $_COOKIE[ CB_PREVIEW_COOKIE ] ) && cb_preview_cookie_scope() ) {
+		return cb_preview_token_clean( wp_unslash( $_COOKIE[ CB_PREVIEW_COOKIE ] ) );
+	}
+	return '';
+}
+
+/** The theme being previewed on this request, or false. */
+function cb_preview_target() {
+	static $seen = array();
+	$token = cb_preview_token();
+	if ( '' === $token ) {
+		return false;
+	}
+	if ( ! array_key_exists( $token, $seen ) ) {
+		$seen[ $token ] = get_transient( CB_PREVIEW_TRANSIENT . '_' . $token );
+	}
+	return $seen[ $token ];
+}
+
+function cb_preview_set_cookie( $value, $expires ) {
+	setcookie( CB_PREVIEW_COOKIE, $value, array(
+		'expires'  => $expires,
+		'path'     => COOKIEPATH ? COOKIEPATH : '/',
+		'domain'   => COOKIE_DOMAIN ? COOKIE_DOMAIN : '',
+		'secure'   => is_ssl(),
+		'httponly' => true,
+		'samesite' => 'Lax',
+	) );
+}
+
+/** Starts, keeps or ends the preview session before the theme loads. */
+function cb_preview_session() {
+	if ( ! cb_preview_cookie_scope() || headers_sent() ) {
+		return;
+	}
+	if ( isset( $_GET['cb_preview_exit'] ) ) {
+		cb_preview_set_cookie( '', time() - YEAR_IN_SECONDS );
+		nocache_headers();
+		$here = ( is_ssl() ? 'https://' : 'http://' ) . ( isset( $_SERVER['HTTP_HOST'] ) ? wp_unslash( $_SERVER['HTTP_HOST'] ) : '' ) . ( isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '/' );
+		wp_safe_redirect( remove_query_arg( array( 'cb_preview_exit', 'cb_preview' ), $here ) );
+		exit;
+	}
+	$token = cb_preview_token();
+	if ( '' === $token ) {
+		return;
+	}
+	if ( ! cb_preview_target() ) {
+		// The link expired or was never valid: a leftover cookie is dropped and the live theme shows.
+		if ( isset( $_COOKIE[ CB_PREVIEW_COOKIE ] ) ) {
+			cb_preview_set_cookie( '', time() - YEAR_IN_SECONDS );
+		}
+		return;
+	}
+	if ( isset( $_GET['cb_preview'] ) ) {
+		$until = (int) get_option( '_transient_timeout_' . CB_PREVIEW_TRANSIENT . '_' . $token );
+		cb_preview_set_cookie( $token, $until > time() ? $until : time() + 2 * HOUR_IN_SECONDS );
+	}
+	if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+		define( 'DONOTCACHEPAGE', true );
+	}
+	nocache_headers();
+	header( 'X-LiteSpeed-Cache-Control: no-cache' );
+}
+add_action( 'plugins_loaded', 'cb_preview_session', 1 );
+
+/** The bar a previewer sees on every page, with the way out. */
+function cb_preview_bar() {
+	$theme = cb_preview_target();
+	if ( ! $theme || ! cb_preview_cookie_scope() ) {
+		return;
+	}
+	$fa   = 0 === strpos( determine_locale(), 'fa' );
+	$name = wp_get_theme( $theme )->get( 'Name' );
+	$exit = add_query_arg( 'cb_preview_exit', '1', remove_query_arg( 'cb_preview' ) );
+	$says = $fa ? 'پیش‌نمایش قالب' : __( 'Theme preview', 'wp-claude-bridge' );
+	$out  = $fa ? 'خروج از پیش‌نمایش' : __( 'Exit preview', 'wp-claude-bridge' );
+	echo '<div id="cb-preview-bar" role="region" aria-label="' . esc_attr( $says ) . '" dir="auto" style="position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 16px);padding:5px 5px 5px 14px;border-radius:999px;background:#111;color:#fff;font:600 13px/1.5 system-ui,Tahoma,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.35)">'
+		. '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' . esc_html( $says . ': ' . $name ) . '</span>'
+		. '<a href="' . esc_url( $exit ) . '" style="flex:none;padding:4px 14px;border-radius:999px;background:#fff;color:#111;text-decoration:none">' . esc_html( $out ) . '</a></div>';
+}
+add_action( 'wp_footer', 'cb_preview_bar', 9999 );
 add_filter( 'stylesheet', function ( $s ) {
 	$t = cb_preview_target();
 	return $t ? $t : $s;
@@ -2234,7 +2346,7 @@ function cb_tools() {
 			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'theme' => $theme ), 'required' => array( 'theme' ) ), 'op' => 'cb_op_activate_theme',
 		),
 		array(
-			'name' => 'preview_url', 'description' => 'Get a tokened preview URL that renders an inactive theme for 2 hours.',
+			'name' => 'preview_url', 'description' => 'Get a tokened preview URL that renders an inactive theme for 2 hours. Opening it starts a preview session in that browser (a cookie): every page shows the theme until the visitor presses "Exit preview" in the bar at the top, or the link expires.',
 			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'theme' => $theme ), 'required' => array( 'theme' ) ), 'op' => 'cb_op_preview_url',
 		),
 		array(
