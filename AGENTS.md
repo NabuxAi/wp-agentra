@@ -43,7 +43,13 @@ AI/MCP client --------------------------------> WordPress plugin directly
      Connector Mode.
    - PHP 7.4+ / WordPress 5.6+ target.
    - Version at baseline: `3.7.4`.
-   - Release source: `3.9.6` (2026-11-23) lets each site configure a private
+   - Release source: `3.9.10` (2026-12-07) makes `preview_url` a session: the
+     link stores its token in the `comment_author_cb_preview` cookie (prefix chosen
+     so page caches never serve a cached page to a previewer), the theme follows
+     the visitor on site pages until "Exit preview" (`?cb_preview_exit=1`) or the
+     2-hour token expiry, preview pages send no-cache headers and `DONOTCACHEPAGE`,
+     and wp-admin, REST, cron and XML-RPC never switch theme from the cookie.
+     Covered by `scripts/test-agentra-regressions.php`. Earlier: `3.9.6` (2026-11-23) lets each site configure a private
      directory on the edit target's mount. Version `3.9.5` added backed-up file
      edits and guarded restoration. In `3.9.4`, signed hub requests that fail
      answer a named reason (`cb_signature_invalid`, `cb_signature_expired`,
