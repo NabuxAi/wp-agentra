@@ -51,7 +51,7 @@ export async function runOffsiteBackup(site, target, jobId) {
     const targetWithSecret = await offsiteBackups.getTargetWithSecret(site.id, target.id)
     if (!targetWithSecret) throw new Error(t('en', 'offsiteRunner.errors.targetNotFound'))
 
-    const siteConn = { url: site.url, secret: site.secret, siteKey: site.site_key }
+    const siteConn = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
 
     // 1. Find the latest backup on the site.
     const listRaw = await connector.callTool(siteConn, 'backup_list', {})

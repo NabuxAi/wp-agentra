@@ -11,7 +11,7 @@ import express, { Router } from 'express'
 import { config } from '../config.js'
 import { limiter, clientIp } from '../security/ratelimit.js'
 import { invoices, verifyAndSettle, maskCard } from '../payments.store.js'
-import { callbackPath } from './billing.js'
+import { callbackPath, nabuCallbackPath } from './billing.js'
 
 const router = Router()
 
@@ -39,5 +39,23 @@ router.all(callbackPath, express.urlencoded({ extended: false, limit: '16kb' }),
   }
   return res.redirect(303, panelBilling({ invoice: inv.id }))
 })
+
+// Browser and webhook are merely a hint; only our saved invoice and a fresh
+// verification from NabuPay can activate any subscription.
+async function nabuReturn(req, res, webhook = false) {
+  const ref = req.body?.invoice_number || req.body?.data?.invoice_number || req.body?.invoice?.number || req.query?.invoice_number
+  if (typeof ref !== 'string' || !/^INV-IR-[A-Z0-9]{16}$/.test(ref)) return webhook ? res.sendStatus(400) : res.redirect(303, panelBilling({ payment: 'unknown' }))
+  const inv = await invoices.byRef(ref, 'nabupay').catch(() => null)
+  if (!inv) return webhook ? res.sendStatus(404) : res.redirect(303, panelBilling({ payment: 'unknown' }))
+  try {
+    await verifyAndSettle(inv)
+    if (webhook) return res.json({ ok: true })
+  } catch {
+    if (webhook) return res.sendStatus(503)
+  }
+  return res.redirect(303, panelBilling({ invoice: inv.id }))
+}
+router.all(nabuCallbackPath, express.urlencoded({ extended: false, limit: '16kb' }), callbackLimit, (req, res) => nabuReturn(req,res))
+router.post('/billing/nabupay/webhook', callbackLimit, (req,res) => nabuReturn(req,res,true))
 
 export default router

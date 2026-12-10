@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.10
+ * Version: 3.9.11
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.10' );
+define( 'CB_VERSION', '3.9.11' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -5827,6 +5827,26 @@ add_action( 'rest_api_init', function () {
 		},
 	) );
 
+  // A signed hub may switch between its own official direct and relay addresses.
+  // This never changes the key, owner hub, or MCP permission scope.
+  register_rest_route( $ns, '/connector/route', array(
+    'methods' => 'POST',
+    'permission_callback' => 'cb_connector_signature_check',
+    'callback' => function ( $req ) {
+      $c = cb_connector();
+      $params = $req->get_json_params();
+      $url = is_string( $params['server_url'] ?? null ) ? rtrim( $params['server_url'], '/' ) : '';
+      $owner = cb_connector_route_owner( $c['server_url'] );
+      if ( ! cb_connector_enabled() || ! $owner || $owner !== cb_connector_route_owner( $url ) ) {
+        return new WP_Error( 'cb_route_owner', 'The selected route must belong to the existing paired hub.', array( 'status' => 403 ) );
+      }
+      $c['server_url'] = $url;
+      update_option( CB_CONNECTOR_OPTION, $c );
+      $saved = cb_connector();
+      return rest_ensure_response( array( 'ok' => $saved['server_url'] === $url, 'server_url' => $saved['server_url'] ) );
+    },
+  ) );
+
 	// Same MCP handler on three route names, so a blocked path can fall back to another.
 	foreach ( array( '/mcp', '/sse', '/rpc' ) as $cb_r ) {
 		register_rest_route( $ns, $cb_r, array(
@@ -5907,7 +5927,7 @@ function cb_mcp_altroute() {
 /** Base URL for centrally served read-only data such as recipes and playbooks. */
 function cb_service_base() {
 	$c = cb_connector();
-	return ! empty( $c['server_url'] ) ? rtrim( (string) $c['server_url'], '/' ) : '';
+	return ! empty( $c['server_url'] ) ? preg_replace( '#/peer$#', '', rtrim( (string) $c['server_url'], '/' ) ) : '';
 }
 
 function cb_skills_dir() {
@@ -6845,6 +6865,21 @@ function cb_update_status() {
 	);
 }
 
+function cb_connector_route_owner( $url ) {
+  $url = rtrim( (string) $url, '/' );
+  if ( in_array( $url, array( 'https://api.digiwp.com/v1', 'https://ai.digiwp.com/api', 'https://wp.nabuxai.ir/api/peer' ), true ) ) return 'intl';
+  if ( in_array( $url, array( 'https://wp.nabuxai.ir/api', 'https://ai.digiwp.com/api/peer', 'https://api.digiwp.com/v1/peer' ), true ) ) return 'ir';
+  return '';
+}
+function cb_connector_route_presets() {
+  return array(
+    'intl' => 'https://api.digiwp.com/v1',
+    'ir' => 'https://wp.nabuxai.ir/api',
+    'ir_to_intl' => 'https://wp.nabuxai.ir/api/peer',
+    'intl_to_ir' => 'https://ai.digiwp.com/api/peer',
+  );
+}
+
 function cb_connector() {
 	$d = array( 'enabled' => false, 'server_url' => '', 'secret' => '', 'site_id' => '', 'paired_at' => 0, 'scope' => 'audit' );
 	$c = get_option( CB_CONNECTOR_OPTION );
@@ -6968,6 +7003,7 @@ function cb_connector_register() {
 	) );
 	$res = wp_remote_post( untrailingslashit( $c['server_url'] ) . '/connector/register', array(
 		'timeout' => 15,
+        'redirection' => 0,
 		'headers' => array_merge( array( 'Content-Type' => 'application/json' ), cb_connector_sign( $payload ) ),
 		'body'    => $payload,
 	) );
@@ -7077,7 +7113,8 @@ function cb_report_update_run( $results ) {
 	) );
 
 	wp_remote_post( untrailingslashit( $c['server_url'] ) . '/connector/report', array(
-		'timeout'  => 10,
+		'timeout'  => 15,
+        'redirection' => 0,
 		'blocking' => false,
 		'headers'  => array_merge( array( 'Content-Type' => 'application/json' ), cb_connector_sign( $payload ) ),
 		'body'     => $payload,
@@ -7516,6 +7553,11 @@ add_action( 'admin_init', function () {
 		$c['enabled'] = ! empty( $_POST['cb_conn_enabled'] );
 		$c['scope'] = ( isset( $_POST['cb_conn_scope'] ) && 'admin' === sanitize_key( wp_unslash( $_POST['cb_conn_scope'] ) ) ) ? 'admin' : 'audit';
 		$c['server_url'] = isset( $_POST['cb_conn_server'] ) ? esc_url_raw( wp_unslash( $_POST['cb_conn_server'] ) ) : '';
+        $route = isset( $_POST['cb_conn_route'] ) ? sanitize_key( wp_unslash( $_POST['cb_conn_route'] ) ) : '';
+        $presets = cb_connector_route_presets();
+        if ( isset( $presets[ $route ] ) ) {
+            $c['server_url'] = $presets[ $route ];
+        }
 		$secret = isset( $_POST['cb_conn_secret'] ) ? sanitize_text_field( wp_unslash( $_POST['cb_conn_secret'] ) ) : '';
 		if ( $secret !== '' ) {
 			$c['secret'] = $secret;
@@ -7678,7 +7720,17 @@ function cb_settings_page() {
             <option value="admin" <?php selected( cb_mcp_scope_setting( 'connector' ), 'admin' ); ?>>Full administrator (high risk)</option>
           </select>
         </td></tr>
-				<tr><th scope="row"><?php esc_html_e( 'Hub server URL', 'wp-claude-bridge' ); ?></th><td>
+				<tr><th scope="row"><?php esc_html_e( 'Regional connection route', 'wp-claude-bridge' ); ?></th><td>
+          <select name="cb_conn_route">
+            <option value=""><?php esc_html_e( 'Use custom / panel-provided URL below', 'wp-claude-bridge' ); ?></option>
+            <option value="intl"><?php esc_html_e( 'International hub — direct', 'wp-claude-bridge' ); ?></option>
+            <option value="ir"><?php esc_html_e( 'Iran hub — direct', 'wp-claude-bridge' ); ?></option>
+            <option value="ir_to_intl"><?php esc_html_e( 'International account — via Iran', 'wp-claude-bridge' ); ?></option>
+            <option value="intl_to_ir"><?php esc_html_e( 'Iran account — via international server', 'wp-claude-bridge' ); ?></option>
+          </select>
+          <p class="description"><?php esc_html_e( 'Keep your current shared secret. Select the same region in the site Hosting settings; the pairing stays with your original hub.', 'wp-claude-bridge' ); ?></p>
+        </td></tr>
+        <tr><th scope="row"><?php esc_html_e( 'Hub server URL', 'wp-claude-bridge' ); ?></th><td>
 					<input type="url" name="cb_conn_server" class="regular-text" placeholder="https://api.digiwp.com/v1" value="<?php echo esc_attr( $conn['server_url'] ); ?>">
 					<p class="description"><?php esc_html_e( 'Your server’s API base — the only origin allowed to drive this site.', 'wp-claude-bridge' ); ?></p>
 				</td></tr>

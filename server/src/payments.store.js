@@ -11,6 +11,7 @@ import { httpError } from './store.js'
 import { billing } from './billing.store.js'
 import { config } from './config.js'
 import * as gateway from './payments/aqayepardakht.js'
+import * as nabupay from './payments/nabupay.js'
 
 export const GATEWAY = 'aqayepardakht'
 export const MONTH_CHOICES = [1, 3, 6, 12]
@@ -23,7 +24,8 @@ const MONTH = 30 * DAY
  */
 export const priceFor = (monthly, months) => (months === 12 ? monthly * 10 : monthly * months)
 
-export const paymentsConfigured = () => !!config.payments.aqayepardakhtPin
+export const activeGateway = () => nabupay.configured() ? 'nabupay' : config.payments.aqayepardakhtPin ? GATEWAY : null
+export const paymentsConfigured = () => !!activeGateway()
 
 /** The masked card, never a full number: keep the gateway's own mask, or mask it here. */
 export function maskCard(raw) {
@@ -55,7 +57,7 @@ export function publicInvoice(r) {
 
 export const invoices = {
   /** A pending invoice priced from the plans table, never from the request. */
-  async create(userId, planId, months) {
+  async create(userId, planId, months, provider = activeGateway()) {
     if (!MONTH_CHOICES.includes(months)) throw httpError(400, 'billing.checkout.badMonths')
     const plan = await one('SELECT * FROM plans WHERE id = $1', [planId])
     if (!plan) throw httpError(404, 'billing.planNotFound')
@@ -64,7 +66,7 @@ export const invoices = {
     return one(
       `INSERT INTO invoices (id, user_id, plan, months, amount, gateway, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING *`,
-      [newId('inv_'), userId, planId, months, amount, GATEWAY, now]
+      [newId('inv_'), userId, planId, months, amount, provider, now]
     )
   },
 
@@ -72,8 +74,8 @@ export const invoices = {
     return one('UPDATE invoices SET gateway_ref = $2, updated_at = $3 WHERE id = $1 RETURNING *', [id, ref, Date.now()])
   },
 
-  async byRef(ref) {
-    return one('SELECT * FROM invoices WHERE gateway = $1 AND gateway_ref = $2', [GATEWAY, String(ref)])
+  async byRef(ref, provider = GATEWAY) {
+    return one('SELECT * FROM invoices WHERE gateway = $1 AND gateway_ref = $2', [provider, String(ref)])
   },
 
   async forUser(id, userId) {
@@ -149,6 +151,11 @@ export async function startCheckout(user, planId, months, callbackUrl) {
   if (!paymentsConfigured()) throw httpError(503, 'billing.checkout.notConfigured', null, 'payment_not_configured')
   const inv = await invoices.create(user.id, planId, months)
   try {
+    if (inv.gateway === 'nabupay') {
+      const checkout = await nabupay.createPayment({ amount: Number(inv.amount), invoiceId: inv.id,
+        description: `DigiWP ${inv.plan} x ${inv.months}`, callback: callbackUrl })
+      return { invoice: await invoices.attachRef(inv.id, checkout.ref), payUrl: checkout.payUrl }
+    }
     const transid = await gateway.createPayment({
       pin: config.payments.aqayepardakhtPin,
       amount: Number(inv.amount),
@@ -176,7 +183,13 @@ export async function startCheckout(user, planId, months, callbackUrl) {
 export async function verifyAndSettle(inv, { final = false, bankRef = null, cardMask = null } = {}) {
   if (inv.status === 'paid') return { invoice: inv, activated: false }
   if (!inv.gateway_ref) return { invoice: inv, activated: false }
-  if (!paymentsConfigured()) throw httpError(503, 'billing.checkout.notConfigured', null, 'payment_not_configured')
+  if (inv.gateway === 'nabupay') {
+    const result = await nabupay.verifyPayment({ ref: inv.gateway_ref, amount: Number(inv.amount), invoiceId: inv.id })
+    if (result.paid) return invoices.settle(inv.id, { bankRef: result.bankRef })
+    if (result.final) return { invoice: await invoices.fail(inv.id, 'nabupay_'+result.code) || inv, activated: false }
+    return { invoice: inv, activated: false }
+  }
+  if (inv.gateway !== GATEWAY || !config.payments.aqayepardakhtPin) throw httpError(503, 'billing.checkout.notConfigured', null, 'payment_not_configured')
   const result = await gateway.verifyPayment({
     pin: config.payments.aqayepardakhtPin, amount: Number(inv.amount), transid: inv.gateway_ref,
   })

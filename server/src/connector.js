@@ -16,6 +16,15 @@
 import crypto from 'node:crypto'
 import { normalizeSiteAddress, restAddresses } from './site-address.js'
 import { connectorFetch } from './peer-relay.js'
+import { config } from './config.js'
+
+export function regionalRoute(site, region = config.serverRegion) {
+  const h = site?.hosting || {}
+  const selected = ['ir', 'intl'].includes(h.egress) ? h.egress : h.region
+  if (!['ir', 'intl'].includes(selected)) return null
+  if (!['ir', 'intl'].includes(region)) throw new Error('Local server region is not configured')
+  return selected === region ? 'direct' : 'peer'
+}
 import { classify } from './authority.js'
 
 
@@ -99,7 +108,7 @@ export async function ping(site) {
   const addresses = restAddresses(site.url, '/claude-bridge/v1/connector/ping')
   let lastStatus = 502
   let forbidden = false
-  const get = (url, headers) => connectorFetch(url, { redirect: 'manual', headers: { ...headers, 'Cache-Control': 'no-cache' }, signal }, { idempotent: true })
+  const get = (url, headers) => connectorFetch(url, { redirect: 'manual', headers: { ...headers, 'Cache-Control': 'no-cache' }, signal }, { idempotent: true, route: regionalRoute(site) })
   const valid = (res, data) => res.ok && data?.ok === true && typeof data.version === 'string'
   for (const [index, url] of addresses.entries()) {
     const res = await get(url, signHeaders(site.secret, site.siteKey, ''))
@@ -193,7 +202,7 @@ export async function callTool(site, name, args = {}) {
     headers: { 'Content-Type': 'application/json', ...siteHeaders(site, rawBody) },
     body: rawBody,
     signal: AbortSignal.timeout(30000),
-  }, { idempotent: classify(name, args) === 'read', singleAttempt: classify(name, args) !== 'read' })
+  }, { idempotent: classify(name, args) === 'read', singleAttempt: classify(name, args) !== 'read', route: regionalRoute(site) })
   // Read as text first. A site that answers with a PHP fatal, an HTML error
   // page or an empty body is exactly the case worth diagnosing, and parsing
   // straight to JSON with a swallowed catch turned all of those into nothing:
@@ -223,6 +232,27 @@ export async function callTool(site, name, args = {}) {
   return data.result ?? data
 }
 
+export async function syncRegionalCallback(site, callbackUrl) {
+  const allowed = new Set([
+    'https://api.digiwp.com/v1', 'https://ai.digiwp.com/api',
+    'https://wp.nabuxai.ir/api', 'https://wp.nabuxai.ir/api/peer',
+    'https://ai.digiwp.com/api/peer', 'https://api.digiwp.com/v1/peer',
+  ])
+  if (!allowed.has(callbackUrl)) return false
+  const rawBody = JSON.stringify({ server_url: callbackUrl })
+  for (const url of restAddresses(site.url, '/claude-bridge/v1/connector/route')) {
+    const res = await connectorFetch(url, {
+      method: 'POST', redirect: 'manual', body: rawBody,
+      headers: { 'Content-Type': 'application/json', ...signHeaders(site.secret, site.siteKey, rawBody) },
+      signal: AbortSignal.timeout(10000),
+    }, { idempotent: true, singleAttempt: true, route: regionalRoute(site) })
+    if (res.status === 404) continue
+    const data = await res.json().catch(() => null)
+    return res.ok && data?.ok === true && data.server_url === callbackUrl
+  }
+  return false
+}
+
 /**
  * The site's own tool catalogue (MCP "tools/list"), signed like a call.
  * Read-only, so it may take the peer road after a timeout too.
@@ -235,7 +265,7 @@ export async function listTools(site) {
     headers: { 'Content-Type': 'application/json', ...siteHeaders(site, rawBody) },
     body: rawBody,
     signal: AbortSignal.timeout(30000),
-  }, { idempotent: true })
+  }, { idempotent: true, route: regionalRoute(site) })
   const raw = await res.text().catch(() => '')
   let data = null
   try { data = raw ? JSON.parse(raw) : null } catch { data = null }
