@@ -151,7 +151,7 @@ export default function Hosting() {
         callbackUrl: h.callbackUrl || '',
       }))
       setServerUrl(res.serverUrl || '')
-      setSaved(t('hosting.saved'))
+      setSaved(t(res.callbackSynced ? 'hosting.synced' : 'hosting.syncPending'))
     } catch (e) {
       setError(e?.message || t('hosting.error.save'))
     } finally { setSaving(false) }

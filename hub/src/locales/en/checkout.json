@@ -1,6 +1,6 @@
 {
   "title": "Buy a plan",
-  "lead": "Choose a plan and a period. You pay on Aqayepardakht’s secure page and come back here.",
+  "lead": "Choose a plan and a period. You pay on the secure payment gateway’s secure page and come back here.",
   "loadFailed": "The plans could not be loaded.",
   "failed": "The payment could not be started.",
   "plan": "Plan",
@@ -12,7 +12,7 @@
   "yearBonus": "2 months free",
   "total": "Total",
   "toman": "toman",
-  "pay": "Pay with Aqayepardakht",
+  "pay": "Pay with the secure payment gateway",
   "gatewayNote": "Your card details go only to the bank’s page. The plan activates as soon as the bank confirms the payment.",
   "notConfigured": "Online payment is not active on this server yet, so nothing can be paid here. The price above is what you will pay once it is.",
   "back": "Back to billing"

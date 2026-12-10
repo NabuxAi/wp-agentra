@@ -70,7 +70,7 @@ export function compareBuilders(plugins=[],widgets=[],opts={}){
   }).sort((a,b)=>Number(b.available)-Number(a.available)||b.score-a.score)
 }
 export async function inspectBuilders(site,{callTool=connector.callTool}={}){
-  const target={url:site.url,secret:site.secret,siteKey:site.site_key}
+  const target={url:site.url,secret:site.secret,siteKey:site.site_key, hosting: site.hosting}
   let plugins=[]
   let pluginInventoryKnown=false
   try {

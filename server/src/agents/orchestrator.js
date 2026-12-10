@@ -37,7 +37,7 @@ export class WordPressMultiAgentOrchestrator {
    * @param {object} options Optional parameters { scope, query }
    */
   async runAudit(site, options = {}) {
-    const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+    const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
     const authorityLevel = readAuthority(site.authority)
 
     const specialistResults = {}
@@ -82,7 +82,7 @@ export class WordPressMultiAgentOrchestrator {
    * in the reader's language.
    */
   async synthesizeReport({ site, authorityLevel, query, results, locale = DEFAULT_LOCALE }) {
-    const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+    const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
     const proposals = []
     const performedActions = []
 

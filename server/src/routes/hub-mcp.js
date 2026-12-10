@@ -237,7 +237,7 @@ export async function runTool(user, name, args = {}, { federated = false } = {})
   if (!config.live) {
     return textResult('Live relay is off on this server (LIVE=1 is not set), so nothing can be sent to sites.', true)
   }
-  const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+  const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
   const draftWindow = postDraftWindow(user, site)
 
   if (name === 'site_tools') {

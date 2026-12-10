@@ -6,7 +6,7 @@ import { limiter, clientIp } from '../security/ratelimit.js'
 import { config, publicApiBase } from '../config.js'
 import { users } from '../store.js'
 import {
-  invoices, publicInvoice, paymentsConfigured, startCheckout, verifyAndSettle, MONTH_CHOICES, GATEWAY,
+  invoices, publicInvoice, paymentsConfigured, startCheckout, verifyAndSettle, MONTH_CHOICES, activeGateway,
 } from '../payments.store.js'
 import { GatewayError } from '../payments/aqayepardakht.js'
 
@@ -23,6 +23,7 @@ const NOT_BUILT = (what) => ({
 
 /** Where the gateway sends the customer back. Public, outside requireAuth. */
 export const callbackPath = '/billing/aqayepardakht/callback'
+export const nabuCallbackPath = '/billing/nabupay/callback'
 
 /**
  * Current subscription, payment availability and the account's invoices.
@@ -37,7 +38,7 @@ router.get('/billing', requireAuth, async (req, res, next) => {
       subscription,
       provenance: { live: ['subscriptions', 'invoices'], unavailable: null },
       payment: paymentsConfigured()
-        ? { configured: true, gateway: GATEWAY, months: MONTH_CHOICES, provenance: { live: ['gateway'], unavailable: null } }
+        ? { configured: true, gateway: activeGateway(), months: MONTH_CHOICES, provenance: { live: ['gateway'], unavailable: null } }
         : { configured: false, gateway: null, months: MONTH_CHOICES, ...NOT_BUILT(req.t('billing.noGateway')) },
       invoices: { provenance: { live: ['invoices'], unavailable: null }, list },
     })
@@ -74,7 +75,7 @@ router.post('/billing/checkout', requireAuth, checkoutLimit, async (req, res, ne
     const months = Number(req.body?.months || 1)
     if (!planId) return res.status(400).json({ message: req.t('billing.planIdRequired') })
     const user = await users.byId(req.user.sub)
-    const callback = `${publicApiBase(req)}${callbackPath}`
+    const callback = `${publicApiBase(req)}${activeGateway() === 'nabupay' ? nabuCallbackPath : callbackPath}`
     const { invoice, payUrl } = await startCheckout(user, planId, months, callback)
     res.status(201).json({ invoice: publicInvoice(invoice), payUrl })
   } catch (e) { next(e) }

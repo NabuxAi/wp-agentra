@@ -158,6 +158,11 @@ export const config = {
   // checkout honestly answers "payment is not configured on this server".
   payments: {
     aqayepardakhtPin: (process.env.AQAYEPARDAKHT_PIN || '').trim(),
+    nabupay: {
+      url: (process.env.NABUPAY_URL || 'https://pay.nabuxai.ir').replace(/\/+$/, ''),
+      appId: (process.env.NABUPAY_APP_ID || 'generic-client').trim(),
+      secret: (process.env.NABUPAY_SECRET || '').trim(),
+    },
   },
   // Language of operator-only text (Telegram digest). English unless set.
   operatorLocale: process.env.OPERATOR_LOCALE || 'en',
@@ -175,11 +180,14 @@ export const config = {
  * told one.
  */
 export function publicApiBase(req, site = null) {
-  const perSite = site?.hosting?.callbackUrl
-  if (perSite) return perSite
-  // Then the region's own address, if one is configured.
-  const region = site?.hosting?.region
-  const regional = region && config.regionBaseUrl[region]
-  if (regional) return regional
+  const h = site?.hosting || {}
+  if (!['ir', 'intl'].includes(h.egress) && h.callbackUrl) return h.callbackUrl
+  const region = ['ir', 'intl'].includes(h.egress) ? h.egress : h.region
+  if (['ir', 'intl'].includes(region) && config.serverRegion && region !== config.serverRegion) {
+    const regional = config.regionBaseUrl[region] || (config.peerPanelUrl ? config.peerPanelUrl + '/api' : config.peerRelay.url)
+    // The peer is an ingress proxy; the original server still owns the pairing.
+    if (regional) return regional.replace(/\/+$/, '') + '/peer'
+  }
+  if (region === config.serverRegion && config.regionBaseUrl[region]) return config.regionBaseUrl[region]
   return config.publicBaseUrl || `${req.protocol}://${req.get('host')}/v1`
 }
