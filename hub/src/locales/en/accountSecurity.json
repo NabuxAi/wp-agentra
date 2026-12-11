@@ -119,7 +119,15 @@
     "createError": "Couldn't create a token.",
     "revokeError": "Couldn't revoke the token.",
     "pageTitle": "AI clients (MCP)",
-    "pageSubtitle": "One address and a personal token for Claude, ChatGPT or any MCP client."
+    "pageSubtitle": "One address and a personal token for Claude, ChatGPT or any MCP client.",
+    "oauthHint": "OAuth is also available. Add the MCP address without a token to an OAuth-capable client, then sign in and approve the connection. Revoke the connection here at any time.",
+    "oauthTitle": "Connect an AI client",
+    "oauthConsent": "requests permission to connect to your DigiWP account.",
+    "oauthPermissions": "This connection can use the sites your account can access, subject to the existing site roles and approval rules. You can revoke it in the MCP panel.",
+    "oauthCallback": "Client return address",
+    "oauthAllow": "Authorize connection",
+    "oauthInvalid": "This authorization request is invalid, expired or already used.",
+    "oauthUnverifiedClient": "The client name is self-reported. Only approve a request you initiated, after checking the return address."
   },
   "peer": {
     "title": "Link with the other server",

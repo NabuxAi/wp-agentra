@@ -76,6 +76,11 @@ const call = (mockFn, realFn) => (...args) => (USE_MOCK ? mockFn(...args) : real
 const mockSize = (n, unit) => `${num(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`
 
 // ---- Auth (against YOUR server) --------------------------------
+export const mcpOAuth = {
+  consent: (id) => http('/oauth/consent/'+encodeURIComponent(id)),
+  decide: (id, approve) => http('/oauth/consent/'+encodeURIComponent(id), { method: 'POST', body: { approve } }),
+}
+
 export const auth = {
   login: call(mock.login, (creds) => http('/auth/login', { method: 'POST', body: creds })),
   register: call(mock.register, (b) => http('/auth/register', { method: 'POST', body: b })),
