@@ -4,6 +4,7 @@ import Icon from '../../lib/icons.jsx'
 import { Button } from '../../components/index.js'
 import { t, num } from '../../lib/i18n.js'
 import { account, getToken } from '../../lib/api.js'
+import { canRequestPilot, planAction } from '../../lib/pricing.js'
 
 // Marketing copy per plan id. Feature lists are kept honest: only capabilities
 // that exist in the product are listed. Prices come from the API so the page
@@ -98,47 +99,50 @@ function formatTrial(days) {
 
 export default function Pricing() {
   const [plans, setPlans] = useState(null)
-  const [trial, setTrial] = useState(null)
+  const [subscription, setSubscription] = useState(null)
   const [error, setError] = useState(null)
   const [requesting, setRequesting] = useState(null)
   const [requestOk, setRequestOk] = useState(null)
   const [cycle, setCycle] = useState('yearly')
   const [canPay, setCanPay] = useState(false)
   const navigate = useNavigate()
+  const signedIn = !!getToken()
 
   useEffect(() => {
     let alive = true
-    // The price list is public. The trial is per account: asking for it
-    // signed out earns a 401, and the global 401 handler would send a
-    // visitor who only wanted prices to /login.
-    Promise.all([account.plans(), getToken() ? account.trial() : null, account.billingAvailability().catch(() => null)])
-      .then(([p, tr, avail]) => {
+    // Read the actual subscription, not just the trial flag. A paid period
+    // that has ended is still a paid account and cannot request another trial.
+    // Anonymous visitors must never call an authenticated billing endpoint.
+    Promise.all([account.plans(), signedIn ? account.billing() : null,
+      signedIn ? null : account.billingAvailability().catch(() => null)])
+      .then(([p, billing, avail]) => {
         if (!alive) return
         setPlans(p)
-        setTrial(tr)
-        setCanPay(!!avail?.payment?.configured)
+        setSubscription(billing?.subscription || null)
+        setCanPay(!!(signedIn ? billing?.payment?.configured : avail?.payment?.configured))
       })
       .catch((e) => alive && setError(e?.message || t('pricing.loadFailed')))
     return () => { alive = false }
-  }, [])
+  }, [signedIn])
 
   async function requestPilot(planId) {
+    if (!canRequestPilot(subscription)) return navigate('/app/billing')
     setRequesting(planId)
     setRequestOk(null)
     try {
       const res = await account.requestPilot(planId)
       setRequestOk({ planId, message: t('pricing.requestOk') })
       if (res?.subscription) {
-        setTrial({
-          status: res.subscription.status,
-          isTrialing: res.subscription.isTrialing,
-          trialEndsAt: res.subscription.trialEndsAt,
-          daysLeftInTrial: res.subscription.daysLeftInTrial,
-          cancelAtPeriodEnd: res.subscription.cancelAtPeriodEnd,
-        })
+        setSubscription(res.subscription)
       }
     } catch (e) {
-      setRequestOk({ planId, error: e?.message || t('pricing.requestFailed') })
+      // A payment or another tab may have changed eligibility since loading.
+      // Show the updated subscription instead of a confusing trial conflict.
+      if (['already_paid', 'pilot_already_used'].includes(e?.data?.code)) {
+        navigate('/app/billing')
+      } else {
+        setRequestOk({ planId, error: e?.message || t('pricing.requestFailed') })
+      }
     } finally {
       setRequesting(null)
     }
@@ -173,6 +177,18 @@ export default function Pricing() {
   if (!plans) return null
 
   const isYearly = cycle === 'yearly'
+  const checkoutUrl = (planId) => `/checkout?plan=${encodeURIComponent(planId)}&months=${isYearly ? 12 : 1}`
+  const onPlanAction = (action, planId) => {
+    if (action === 'buy' || action === 'renew') {
+      const target = checkoutUrl(planId)
+      return signedIn ? navigate(target) : navigate('/login', { state: { returnTo: target } })
+    }
+    if (action === 'signIn') return navigate('/login', { state: { returnTo: '/pricing' } })
+    if (action === 'manage') return navigate('/app/billing')
+    if (action === 'pilot') return requestPilot(planId)
+  }
+  const actionLabel = { buy: 'pricing.buy', renew: 'billing.renew', pilot: 'pricing.pilotCta',
+    manage: 'pricing.manage', signIn: 'pricing.signIn', unavailable: 'pricing.unavailable' }
 
   return (
     <div style={{ background: 'var(--gd-bg-app)', color: 'var(--gd-text)' }}>
@@ -183,10 +199,16 @@ export default function Pricing() {
         </span>
         <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-.02em', margin: '18px 0 0', lineHeight: 1.2 }}>{t('pricing.title')}</h1>
         <p style={{ fontSize: 15, lineHeight: 1.85, color: 'var(--gd-text-secondary)', margin: '12px 0 0' }}>{t('pricing.lead')}</p>
-        {trial?.isTrialing && (
+        {subscription?.isTrialing && (
           <div style={{ marginTop: 16, fontSize: 13.5, color: 'var(--gd-success-text)', background: 'var(--gd-success-bg)', border: '1px solid var(--gd-success-border)', borderRadius: 'var(--gd-radius-lg)', padding: '10px 16px', display: 'inline-block' }}>
             <Icon name="sparkles" size={15} style={{ marginInlineEnd: 8 }} />
-            {formatTrial(trial.daysLeftInTrial)}
+            {formatTrial(subscription.daysLeftInTrial)}
+          </div>
+        )}
+        {subscription?.status === 'active' && (
+          <div role="status" style={{ marginTop: 16, fontSize: 13.5, lineHeight: 1.8, color: 'var(--gd-text-secondary)' }}>
+            {subscription.paidExpired ? t('pricing.paidExpired') : t('pricing.paidActive')}
+            {!canPay && <div>{t('pricing.paymentUnavailable')}</div>}
           </div>
         )}
       </div>
@@ -203,7 +225,7 @@ export default function Pricing() {
       </div>
 
       {/* Plan cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 20, alignItems: 'start', maxWidth: 1120, margin: '0 auto', padding: '28px 40px 8px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,280px),1fr))', gap: 20, alignItems: 'start', maxWidth: 1120, margin: '0 auto', padding: '28px clamp(16px,4vw,40px) 8px' }}>
         {plans.map((plan) => {
           const detail = PLAN_DETAILS[plan.id] || { subtitle: null, cta: 'pricing.choosePlan', variant: 'secondary', features: [] }
           const monthly = plan.price
@@ -214,6 +236,7 @@ export default function Pricing() {
           const sub = isYearly ? t('pricing.monthlyEquiv', { amount: num(monthlyEquiv) }) : null
           const requested = requestOk?.planId === plan.id
           const busy = requesting === plan.id
+          const action = planAction({ subscription, signedIn, paymentConfigured: canPay, planId: plan.id })
           return (
             <div key={plan.id} style={{ background: 'var(--gd-bg-surface)', border: plan.popular ? '2px solid var(--gd-primary)' : '1px solid var(--gd-border)', borderRadius: 'var(--gd-radius-xl)', padding: 26, boxShadow: plan.popular ? 'var(--gd-shadow-lg)' : 'var(--gd-shadow-xs)', position: 'relative', display: 'flex', flexDirection: 'column', gap: 16 }}>
               {plan.popular && (
@@ -224,7 +247,7 @@ export default function Pricing() {
                 <div style={{ fontSize: 12.5, color: 'var(--gd-text-muted)', marginTop: 3 }}>{detail.subtitle ? t(detail.subtitle) : ''}</div>
               </div>
               <div>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 6 }}>
                   <span style={{ fontSize: 30, fontWeight: 800, fontFamily: 'var(--gd-font-mono)', color: plan.popular ? 'var(--gd-primary)' : 'inherit' }}>{big}</span>
                   <span style={{ fontSize: 13, color: 'var(--gd-text-muted)' }}>{unit}</span>
                 </div>
@@ -234,14 +257,11 @@ export default function Pricing() {
                 variant={detail.variant}
                 size="lg"
                 fullWidth
-                disabled={busy}
+                disabled={requesting !== null || action === 'unavailable'}
                 leftIcon={busy ? 'loader' : undefined}
-                // With online payment live, the button buys: checkout opens
-                // with this plan and the period chosen above (a year = 12 months
-                // priced as ten). Without it, the once-only pilot request stays.
-                onClick={() => (canPay ? navigate(`/checkout?plan=${plan.id}&months=${isYearly ? 12 : 1}`) : requestPilot(plan.id))}
+                onClick={() => onPlanAction(action, plan.id)}
               >
-                {busy ? t('pricing.submitting') : canPay ? t('pricing.buy') : t(detail.cta)}
+                {busy ? t('pricing.submitting') : t(actionLabel[action])}
               </Button>
               {requested && (
                 <div style={{ fontSize: 12.5, color: requestOk.error ? 'var(--gd-danger)' : 'var(--gd-success-text)', textAlign: 'center' }}>
@@ -265,10 +285,10 @@ export default function Pricing() {
       </div>
 
       {/* Feature comparison table */}
-      <div style={{ maxWidth: 1120, margin: '0 auto', padding: '34px 40px 10px' }}>
+      <div style={{ maxWidth: 1120, margin: '0 auto', padding: '34px clamp(16px,4vw,40px) 10px' }}>
         <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 14 }}>{t('pricing.compare')}</div>
-        <div style={{ background: 'var(--gd-bg-surface)', border: '1px solid var(--gd-border)', borderRadius: 'var(--gd-radius-lg)', boxShadow: 'var(--gd-shadow-xs)', overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 1fr' }}>
+        <div style={{ background: 'var(--gd-bg-surface)', border: '1px solid var(--gd-border)', borderRadius: 'var(--gd-radius-lg)', boxShadow: 'var(--gd-shadow-xs)', overflowX: 'auto' }}>
+          <div style={{ display: 'grid', minWidth: 580, gridTemplateColumns: '1.6fr 1fr 1fr 1fr' }}>
             <div style={{ padding: '14px 20px', background: 'var(--gd-bg-subtle)', borderBottom: '1px solid var(--gd-border)', fontSize: 12.5, fontWeight: 700, color: 'var(--gd-text-muted)' }}>{t('pricing.feature')}</div>
             <div style={{ padding: '14px 16px', background: 'var(--gd-bg-subtle)', borderBottom: '1px solid var(--gd-border)', textAlign: 'center', fontSize: 13.5, fontWeight: 800 }}>{t('pricing.cols.base')}</div>
             <div style={{ padding: '14px 16px', background: 'var(--gd-primary-subtle)', borderBottom: '1px solid var(--gd-primary-border)', textAlign: 'center', fontSize: 13.5, fontWeight: 800, color: 'var(--gd-primary)' }}>{t('pricing.cols.pro')}</div>
