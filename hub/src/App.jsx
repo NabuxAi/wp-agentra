@@ -13,6 +13,7 @@ import { t } from './lib/i18n.js'
 const Landing = lazy(() => import('./pages/marketing/Landing.jsx'))
 // B · auth + onboarding
 const Login = lazy(() => import('./pages/auth/Login.jsx'))
+const OAuthConsent = lazy(() => import('./pages/auth/OAuthConsent.jsx'))
 const Reset = lazy(() => import('./pages/auth/Reset.jsx'))
 const Register = lazy(() => import('./pages/auth/Register.jsx'))
 const Invite = lazy(() => import('./pages/auth/Invite.jsx'))
@@ -96,6 +97,7 @@ export default function App() {
         <Route path="/register" element={<Register />} />
         <Route path="/invite" element={<Invite />} />
       </Route>
+      <Route path="/oauth/authorize" element={<ProtectedRoute><OAuthConsent /></ProtectedRoute>} />
       <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
 
       {/* C · account panel */}

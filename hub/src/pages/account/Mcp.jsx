@@ -288,6 +288,7 @@ function McpSection({ showToast }) {
         )}
 
         {mcpUrl && <SecretField label={t('accountSecurity.mcp.urlLabel')} value={mcpUrl} />}
+        {data?.oauthEnabled && <p>{t('accountSecurity.mcp.oauthHint')}</p>}
 
         {fresh && (
           <div style={{ border: '1px solid var(--gd-border)', borderRadius: 'var(--gd-radius-md)', padding: '12px 14px', margin: '8px 0 14px' }}>
@@ -368,7 +369,8 @@ function McpSection({ showToast }) {
           const scope = tok.fileEdit || tok.editWindow
           return (
             <div key={tok.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid var(--gd-border)' }}>
-              <Icon name="key-round" size={15} />
+              <Icon name={tok.authMethod === 'oauth' ? 'link' : 'key-round'} size={15} />
+              {tok.authMethod === 'oauth' && <span style={{ fontSize: 11, fontWeight: 700 }}>OAuth</span>}
               <span style={{ fontWeight: 600, color: 'var(--gd-text-primary)', overflowWrap: 'anywhere' }}>{tok.name}</span>
               <span style={{ fontSize: 12 }}>
                 {t('accountSecurity.mcp.created', { when: fmtDate(tok.createdAt) })}
