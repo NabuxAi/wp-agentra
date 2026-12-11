@@ -71,5 +71,11 @@
     "priority": "Priority"
   },
   "badgePay": "Online payment with Aqayepardakht",
-  "buy": "Buy"
+  "buy": "Buy",
+  "manage": "Manage subscription",
+  "signIn": "Sign in to choose a plan",
+  "unavailable": "Online payment unavailable",
+  "paidActive": "You already have an active subscription. Manage or renew your plan below.",
+  "paidExpired": "Your previous paid period has ended. Renew your subscription to continue.",
+  "paymentUnavailable": "Online renewal and plan changes are not available until the payment gateway is connected."
 }
