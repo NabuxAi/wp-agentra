@@ -29,6 +29,8 @@ const publicToken = (row) => row && ({
   name: row.name,
   createdAt: Number(row.created_at),
   lastUsedAt: row.last_used_at == null ? null : Number(row.last_used_at),
+  authMethod: row.oauth_client_id ? 'oauth' : 'token',
+  expiresAt: row.oauth_expires_at == null ? null : Number(row.oauth_expires_at),
   // An empty path list binds a newly created timed token to its site without
   // granting any permanent edits. The binding outlives the edit window.
   siteScope: row.edit_site_id || null,
@@ -38,7 +40,7 @@ const publicToken = (row) => row && ({
 
 export const mcpTokens = {
   async create(userId, name = '', { fileEdit, editWindow } = {}) {
-    const live = await one('SELECT COUNT(*)::int AS n FROM mcp_tokens WHERE user_id = $1 AND revoked_at IS NULL', [userId])
+    const live = await one('SELECT COUNT(*)::int AS n FROM mcp_tokens WHERE user_id = $1 AND revoked_at IS NULL AND (oauth_client_id IS NULL OR oauth_refresh_expires_at > $2)', [userId, Date.now()])
     if (live.n >= MAX_PER_USER) {
       throw httpError(409, 'mcp.tokenLimit', { max: MAX_PER_USER })
     }
@@ -58,8 +60,8 @@ export const mcpTokens = {
 
   async list(userId) {
     return (await all(
-      'SELECT * FROM mcp_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC',
-      [userId]
+      'SELECT * FROM mcp_tokens WHERE user_id = $1 AND revoked_at IS NULL AND (oauth_client_id IS NULL OR oauth_refresh_expires_at > $2) ORDER BY created_at DESC',
+      [userId, Date.now()]
     )).map(publicToken)
   },
 
@@ -103,17 +105,18 @@ export const mcpTokens = {
   },
 
   /** The user a presented token belongs to, or null. Joins users for role. */
-  async resolve(token) {
+  async resolve(token, { resource = null, bearer = false } = {}) {
     if (typeof token !== 'string' || !token.startsWith(TOKEN_PREFIX)) return null
     const row = await one(
       `SELECT t.id, t.user_id, t.last_used_at, t.edit_site_id, t.edit_paths,
-              t.edit_window_site_id, t.edit_window_paths, t.edit_window_expires_at, t.edit_window_post_drafts, u.email, u.role
+              t.edit_window_site_id, t.edit_window_paths, t.edit_window_expires_at, t.edit_window_post_drafts, t.oauth_client_id, t.oauth_resource, t.oauth_expires_at, u.email, u.role
          FROM mcp_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = $1 AND t.revoked_at IS NULL`,
       [tokenHash(token)]
     )
     if (!row) return null
     const now = Date.now()
+    if (row.oauth_client_id && (!bearer || !resource || row.oauth_resource !== resource || Number(row.oauth_expires_at) <= now)) return null
     if (!row.last_used_at || now - Number(row.last_used_at) > TOUCH_THROTTLE_MS) {
       await one('UPDATE mcp_tokens SET last_used_at = $2 WHERE id = $1', [row.id, now])
     }

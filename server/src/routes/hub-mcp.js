@@ -24,6 +24,7 @@ import { Router } from 'express'
 import { config, publicApiBase } from '../config.js'
 import { sites, users } from '../store.js'
 import { mcpTokens } from '../mcp-tokens.store.js'
+import { oauthConfig, oauthChallenge, resourceFor } from '../mcp-oauth-config.js'
 import * as connector from '../connector.js'
 import * as proposals from '../proposals.js'
 import * as events from '../events.js'
@@ -114,10 +115,12 @@ function trimTrailingSlashes(value) {
 
 async function authenticate(req, res, next) {
   try {
-    const user = await mcpTokens.resolve(presentedToken(req))
+    const user = await mcpTokens.resolve(presentedToken(req), { resource: resourceFor(req), bearer: /^Bearer /i.test(req.get('authorization') || '') })
     if (!user) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="digiwp-hub"')
-      return res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized: a valid DigiWP MCP token is required.' } })
+      res.setHeader('WWW-Authenticate', oauthChallenge(req))
+      res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate')
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized: connect with a valid MCP token or OAuth.' } })
     }
     req.mcpUser = user
     next()
@@ -374,7 +377,7 @@ function approvalResult(proposal, siteId, tool) {
   })
 }
 
-mcpRouter.get('/mcp', (_req, res) => {
+mcpRouter.get('/mcp', ipLimit, authenticate, (_req, res) => {
   res.setHeader('Allow', 'POST')
   res.status(405).json({ message: 'Use POST with JSON-RPC 2.0 (MCP streamable HTTP).' })
 })
@@ -436,7 +439,7 @@ function recordEditWindowStarted(token, userId, hours) {
 
 mcpTokensRouter.get('/account/mcp-tokens', async (req, res, next) => {
   try {
-    res.json({ tokens: await mcpTokens.list(req.user.sub), mcpUrl: `${publicApiBase(req)}/mcp` })
+    res.json({ tokens: await mcpTokens.list(req.user.sub), mcpUrl: `${publicApiBase(req)}/mcp`, oauthEnabled: !!oauthConfig() })
   } catch (e) { next(e) }
 })
 
