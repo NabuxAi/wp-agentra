@@ -66,6 +66,9 @@ export default function IncidentPanel({ siteId }) {
       {evidence && <div style={{ borderTop: '1px solid var(--gd-border)', marginTop: 16, paddingTop: 12 }}>
         <strong>{t('rescue.incident.timeline')}</strong>
         <p style={{ fontSize: 12, color: 'var(--gd-text-muted)' }}>{times} · {evidence.total || 0} {t('rescue.incident.events')} · {t('rescue.incident.retention')}</p>
+        {evidence.storage && <p style={{ fontSize: 12, color: 'var(--gd-text-muted)' }}>
+          {t('rescue.incident.compressedEvents')}: {evidence.storage.archived_events || 0} · gzip: {((evidence.storage.gzip_bytes || 0) / 1048576).toFixed(2)} MB
+        </p>}
         <details open><summary>{t('rescue.incident.latestEvents')}</summary>
           <div style={{ maxHeight: 280, overflow: 'auto', fontSize: 12, lineHeight: 1.8 }}>
             {evidence.events?.slice(0, 30).map((e,i) => <div key={i} style={{ borderBottom: '1px solid var(--gd-border-subtle)', padding: '6px 0', overflowWrap: 'anywhere' }}>

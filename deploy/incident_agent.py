@@ -28,7 +28,7 @@ import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 UTC = dt.timezone.utc
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,99}$")
@@ -52,7 +52,6 @@ MAX_FILE = 32 * 1024 * 1024
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 PRIVATE_HOSTS = {"wordpress.org", "downloads.wordpress.org", "api.wordpress.org"}
-LOG_LIMIT = 1000000
 RETENTION_DAYS = 90
 WORK_LOCK = threading.Lock()
 
@@ -106,6 +105,13 @@ def db(c):
         fingerprint TEXT PRIMARY KEY, ts INTEGER NOT NULL, host TEXT NOT NULL,
         kind TEXT NOT NULL, method TEXT, path TEXT, status INTEGER, peer TEXT, details TEXT);
       CREATE INDEX IF NOT EXISTS event_host_ts ON events(host,ts DESC);
+      CREATE TABLE IF NOT EXISTS archive_chunks(
+        name TEXT PRIMARY KEY, host TEXT NOT NULL, hour INTEGER NOT NULL,
+        first_ts INTEGER NOT NULL, last_ts INTEGER NOT NULL, count INTEGER NOT NULL,
+        digest TEXT NOT NULL, bytes INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS archive_host_hour ON archive_chunks(host,hour);
+      CREATE INDEX IF NOT EXISTS archive_host_last ON archive_chunks(host,last_ts DESC);
+      CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
       CREATE TABLE IF NOT EXISTS cursors(key TEXT PRIMARY KEY, offset INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS files(host TEXT,path TEXT,mtime INTEGER,size INTEGER,digest TEXT,
         PRIMARY KEY(host,path));
@@ -157,6 +163,9 @@ def collect_http(c, con):
     src = Path(c["proxy_log"])
     monitored = set(c.get("monitor_hosts",[])) | set(c.get("sites",{})) | set(c.get("monitor_sites",{}))
     total = 0
+    archive_cache={}
+    cutoff=int(time.time())//3600*3600
+    expired=(int(time.time())-RETENTION_DAYS*86400)//3600*3600
     for p in sorted(src.parent.glob(src.name+"*"),key=lambda x:x.stat().st_mtime):
         if not p.is_file() or p.is_symlink(): continue
         st=p.stat(); compressed=p.suffix==".gz"
@@ -175,7 +184,9 @@ def collect_http(c, con):
                     if not line.endswith(b"\n") and not compressed:
                         f.seek(start);break
                     item=event_from_line(line,monitored)
-                    if item: batch.append(item)
+                    if item and item[1]>=expired:
+                        if item[1]>=cutoff or item[0] not in archived_fingerprints(c,con,item[2],item[1]//3600*3600,archive_cache):
+                            batch.append(item)
                     if len(batch)>=1000:
                         con.executemany("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?,?,?)",batch);total+=len(batch);batch=[]
                 if batch:
@@ -185,13 +196,135 @@ def collect_http(c, con):
                 con.commit()
         except (OSError,EOFError) as e:
             con.execute("INSERT OR REPLACE INTO metadata VALUES('last_log_error',?)",(type(e).__name__,))
-    con.execute("DELETE FROM events WHERE ts < ?",(int(time.time())-RETENTION_DAYS*86400,))
-    count=con.execute("SELECT count(*) FROM events").fetchone()[0]
-    if count>LOG_LIMIT:
-        con.execute("DELETE FROM events WHERE rowid IN (SELECT rowid FROM events ORDER BY ts LIMIT ?)",(count-LOG_LIMIT,))
     con.execute("INSERT OR REPLACE INTO metadata VALUES('last_collection',?)",(now(),))
     con.commit()
     return total
+
+# Completed UTC hours are stored as private, immutable gzip JSONL chunks.
+# The index is committed in the same SQLite transaction as removal of hot rows.
+# A crash before commit can leave an unindexed archive, but cannot lose rows.
+ARCHIVE_BATCH = 10000
+ARCHIVE_LEVEL = 6
+
+def archive_dir(c):
+    p=c["base"]/"archives"
+    p.mkdir(mode=0o700,exist_ok=True)
+    if p.is_symlink() or p.stat().st_mode & 0o077:
+        raise RuntimeError("archive directory must be private")
+    return p
+
+@contextlib.contextmanager
+def archive_lock(c, exclusive=False):
+    with open(c["base"]/"archives.lock","a") as f:
+        fcntl.flock(f,fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+
+def archive_path(c,name):
+    if not re.fullmatch(r"[0-9]{10}-[a-f0-9]{32}\.jsonl\.gz",name):
+        raise RuntimeError("invalid archive index")
+    p=archive_dir(c)/name
+    if p.is_symlink():raise RuntimeError("archive symlink refused")
+    return p
+
+def read_archive(c,rec):
+    name,host,hour,first,last,count,digest,size=rec
+    p=archive_path(c,name)
+    if p.stat().st_size!=size:raise RuntimeError("archive size mismatch")
+    h=hashlib.sha256();rows=[]
+    try:
+        with gzip.open(p,"rb") as f:
+            for line in f:
+                h.update(line)
+                r=json.loads(line)
+                if len(r)!=9 or r[2]!=host or not first<=r[1]<=last or r[1]//3600*3600!=hour:
+                    raise RuntimeError("archive row mismatch")
+                rows.append(tuple(r))
+                if len(rows)>count:raise RuntimeError("archive row count mismatch")
+    except (OSError,EOFError,ValueError) as e:
+        raise RuntimeError("archive unreadable or corrupt") from e
+    if len(rows)!=count or h.hexdigest()!=digest:raise RuntimeError("archive integrity mismatch")
+    return rows
+
+def archived_fingerprints(c,con,host,hour,cache):
+    key=(host,hour)
+    if key not in cache:
+        found=set()
+        for rec in con.execute("SELECT * FROM archive_chunks WHERE host=? AND hour=?",(host,hour)):
+            found.update(r[0] for r in read_archive(c,rec))
+        cache[key]=found
+    return cache[key]
+
+def write_archive(c,rows,host,hour):
+    name=f"{hour:010d}-{uuid.uuid4().hex}.jsonl.gz"
+    p=archive_path(c,name);tmp=p.with_suffix(".tmp")
+    h=hashlib.sha256()
+    try:
+        with open(tmp,"xb") as raw:
+            os.fchmod(raw.fileno(),0o600)
+            with gzip.GzipFile(filename="",mode="wb",compresslevel=ARCHIVE_LEVEL,fileobj=raw,mtime=0) as z:
+                for row in rows:
+                    line=(json.dumps(row,ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8")
+                    h.update(line);z.write(line)
+            raw.flush();os.fsync(raw.fileno())
+        os.replace(tmp,p)
+        fd=os.open(p.parent,os.O_RDONLY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        rec=(name,host,hour,min(r[1] for r in rows),max(r[1] for r in rows),len(rows),h.hexdigest(),p.stat().st_size)
+        if read_archive(c,rec)!=rows:raise RuntimeError("archive read-back verification failed")
+        return rec
+    finally:
+        if tmp.exists():tmp.unlink()
+
+def archive_events(c,con,now_ts=None):
+    t=int(time.time()) if now_ts is None else int(now_ts)
+    cutoff=t//3600*3600
+    expired=(t-RETENTION_DAYS*86400)//3600*3600
+    moved=0;duplicates=0;compressed=0
+    with archive_lock(c,exclusive=True):
+        # Keep every in-retention event. Never discard a row to meet a count cap.
+        buckets=con.execute("SELECT DISTINCT host,(ts/3600)*3600 FROM events WHERE ts<? AND ts>=? ORDER BY 2",(cutoff,expired)).fetchall()
+        for host,hour in buckets:
+            seen=archived_fingerprints(c,con,host,hour,{})
+            while True:
+                rows=con.execute("SELECT * FROM events WHERE host=? AND ts>=? AND ts<? ORDER BY ts,fingerprint LIMIT ?",(host,hour,hour+3600,ARCHIVE_BATCH)).fetchall()
+                if not rows:break
+                fresh=[r for r in rows if r[0] not in seen]
+                rec=write_archive(c,fresh,host,hour) if fresh else None
+                with con:
+                    if rec:
+                        con.execute("INSERT INTO archive_chunks VALUES(?,?,?,?,?,?,?,?)",rec)
+                    con.executemany("DELETE FROM events WHERE fingerprint=?",[(r[0],) for r in rows])
+                seen.update(r[0] for r in fresh)
+                moved+=len(fresh);duplicates+=len(rows)-len(fresh)
+                if rec:compressed+=rec[-1]
+        # Retention is defined by whole UTC hours, not the DB's row count.
+        obsolete=con.execute("SELECT name FROM archive_chunks WHERE hour<?",(expired,)).fetchall()
+        with con:
+            con.execute("DELETE FROM archive_chunks WHERE hour<?",(expired,))
+            con.execute("DELETE FROM events WHERE ts<?",(expired,))
+            con.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)",("last_archive",now()))
+        for (name,) in obsolete:archive_path(c,name).unlink(missing_ok=True)
+        # Only unindexed, complete files older than a day may be leftovers
+        # from an interrupted archive transaction; leave them for inspection.
+        total,bytes_=con.execute("SELECT COALESCE(SUM(count),0),COALESCE(SUM(bytes),0) FROM archive_chunks").fetchone()
+    return {"archived":moved,"deduplicated":duplicates,"gzip_bytes_written":compressed,"archive_events":total,"archive_bytes":bytes_}
+
+def compact_evidence(c,con,force=False):
+    # Keep the live file-baseline index in SQLite. Reclaim only unused pages.
+    pages=con.execute("PRAGMA page_count").fetchone()[0]
+    free=con.execute("PRAGMA freelist_count").fetchone()[0]
+    size=con.execute("PRAGMA page_size").fetchone()[0]
+    last=con.execute("SELECT value FROM metadata WHERE key='last_vacuum'").fetchone()
+    due=not last or int(time.time())-int(last[0])>=86400
+    if free and (force or (due and free*size>=16*1024*1024 and free>=pages*.15)):
+        if shutil.disk_usage(c["base"]).free>=pages*size*2+64*1024*1024:
+            con.commit()
+            con.execute("VACUUM")
+            with con:con.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)",("last_vacuum",str(int(time.time()))))
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+
 
 def walk_files(root, monitor=False):
     for directory, dirs, files in os.walk(root,followlinks=False):
@@ -242,19 +375,36 @@ def collect(c):
             if not last or int(time.time())-int(last[0])>=300:
                 file_changes(c,con)
                 con.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)",("last_file_collection",str(int(time.time()))));con.commit()
-        print(f"security metadata collected: {n}",flush=True)
+            stats=archive_events(c,con)
+            compact_evidence(c,con)
+        print(json.dumps({"collected":n,**stats}),flush=True)
 
 def evidence(c,host,limit=100,since=None,until=None):
-    with db(c) as con:
-        params=[host];where="host=?"
-        if since is not None: where+=" AND ts>=?";params.append(int(since))
-        if until is not None: where+=" AND ts<=?";params.append(int(until))
-        total,earliest,latest=con.execute("SELECT count(*),min(ts),max(ts) FROM events WHERE host=?",(host,)).fetchone()
-        rows=con.execute("SELECT ts,kind,method,path,status,peer,details FROM events WHERE "+where+" ORDER BY ts DESC LIMIT ?",(*params,min(max(int(limit),1),200))).fetchall()
-        m=dict(con.execute("SELECT key,value FROM metadata"))
-    return {"total":total,"earliest":earliest,"latest":latest,"retention_target_days":RETENTION_DAYS,"last_collection":m.get("last_collection"),
-            "events":[dict(zip(("ts","kind","method","path","status","peer"),r[:6]),details=json.loads(r[6])) for r in rows],
+    limit=min(max(int(limit),1),200)
+    with archive_lock(c):
+        with db(c) as con:
+            con.execute("BEGIN")
+            params=[host];where="host=?"
+            if since is not None:where+=" AND ts>=?";params.append(int(since))
+            if until is not None:where+=" AND ts<=?";params.append(int(until))
+            hot_total,hot_first,hot_last=con.execute("SELECT count(*),min(ts),max(ts) FROM events WHERE host=?",(host,)).fetchone()
+            arch_total,arch_first,arch_last,arch_bytes=con.execute("SELECT COALESCE(SUM(count),0),min(first_ts),max(last_ts),COALESCE(SUM(bytes),0) FROM archive_chunks WHERE host=?",(host,)).fetchone()
+            rows=con.execute("SELECT * FROM events WHERE "+where+" ORDER BY ts DESC,fingerprint DESC LIMIT ?",(*params,limit)).fetchall()
+            ap=[host];aw="host=?"
+            if since is not None:aw+=" AND last_ts>=?";ap.append(int(since))
+            if until is not None:aw+=" AND first_ts<=?";ap.append(int(until))
+            for rec in con.execute("SELECT * FROM archive_chunks WHERE "+aw+" ORDER BY last_ts DESC",ap):
+                if len(rows)>=limit and rec[4]<rows[-1][1]:break
+                rows.extend(r for r in read_archive(c,rec) if (since is None or r[1]>=int(since)) and (until is None or r[1]<=int(until)))
+                rows=sorted({r[0]:r for r in rows}.values(),key=lambda r:(r[1],r[0]),reverse=True)[:limit]
+            m=dict(con.execute("SELECT key,value FROM metadata"))
+    first=min((x for x in (hot_first,arch_first) if x is not None),default=None)
+    last=max((x for x in (hot_last,arch_last) if x is not None),default=None)
+    return {"total":hot_total+arch_total,"earliest":first,"latest":last,"retention_target_days":RETENTION_DAYS,"last_collection":m.get("last_collection"),
+            "storage":{"hot_events":hot_total,"archived_events":arch_total,"gzip_bytes":arch_bytes,"last_archive":m.get("last_archive")},
+            "events":[dict(zip(("ts","kind","method","path","status","peer"),r[1:2]+r[3:8]),details=json.loads(r[8])) for r in rows],
             "limitations":["Access records omit secrets and query values.","Peer IP may be a reverse proxy.","Missing history is not evidence of absence."]}
+
 
 def official_url(url):
     u=urllib.parse.urlsplit(url)

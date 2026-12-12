@@ -105,7 +105,7 @@
     "timeline": "Security evidence timeline",
     "noEvidence": "No retained events",
     "events": "events",
-    "retention": "90-day target, bounded by storage",
+    "retention": "90-day retention; completed hours compressed with gzip",
     "latestEvents": "Recent security events",
     "limitations": "Security metadata only; peer IP can be a proxy. File timestamps and traffic correlation do not prove attribution.",
     "stages": {
@@ -124,6 +124,7 @@
       "awaiting_review": "Offline: review required",
       "failed": "Failed — review required",
       "interrupted": "Interrupted — review required"
-    }
+    },
+    "compressedEvents": "Archived events"
   }
 }

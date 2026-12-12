@@ -14,9 +14,15 @@ also records changes to monitored executable and configuration files, including
 old/new SHA-256 values. Initial baselines are not labelled as malicious events.
 
 The collector runs every minute; file baselines are refreshed on a five-minute
-target. It stores evidence in private SQLite outside the webroot. Retention is
-up to 90 days or one million event rows, whichever is reached first. The UI
-reports actual recorded dates. Local evidence is not immune to a host-root
+target. The current UTC hour remains searchable in private SQLite; completed
+hours move into private gzip JSONL chunks, indexed by site and time. Each chunk
+is read back and SHA-256 checked before the corresponding SQLite rows are removed
+in the same transaction as the index insert. Replayed rotated logs are
+deduplicated against the archive. Retention is 90 days (rounded to UTC hours);
+there is no count-based deletion of in-retention records. Queries search both
+hot records and archived chunks, and damaged archives fail visibly. SQLite
+unused pages are reclaimed periodically when there is adequate free disk space.
+The file baseline remains indexed in SQLite. Local evidence is not immune to a host-root
 compromise. Backups to independent immutable storage and audited storage limits
 are a further deployment requirement. The access peer may be a reverse proxy.
 The collector does not preserve arbitrary request bodies, raw cookies, passwords

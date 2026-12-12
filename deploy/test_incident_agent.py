@@ -111,5 +111,71 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(known.exists())
         self.assertEqual((root/"wp-content/uploads/photo.txt").read_text(),"keep original media")
         self.assertTrue(result["blockers"])
+    def test_archive_and_query_historical_events(self):
+        import datetime as dt
+        t=int(time.time())//3600*3600
+        host="demo.example.com"
+        rows=[("fp"+str(i),t-3600+i,host,"http","POST","/wp-login.php",200,"192.0.2.5","{}") for i in range(10)]
+        hot=("hot",t+1,host,"file",None,"wp-content/test.php",None,None,"{}")
+        with a.db(self.c) as con:
+            con.executemany("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)",rows+[hot])
+            con.commit()
+            out=a.archive_events(self.c,con,t+10)
+            self.assertEqual(out["archived"],10)
+            self.assertEqual(con.execute("SELECT count(*) FROM events").fetchone()[0],1)
+            rec=con.execute("SELECT * FROM archive_chunks").fetchone()
+            self.assertEqual(a.read_archive(self.c,rec),rows)
+            self.assertEqual(a.archive_path(self.c,rec[0]).stat().st_mode&0o077,0)
+            self.assertEqual(a.archive_events(self.c,con,t+10)["archived"],0)
+        result=a.evidence(self.c,host,20)
+        self.assertEqual(result["total"],11)
+        self.assertEqual(result["storage"]["archived_events"],10)
+        self.assertEqual(result["events"][0]["kind"],"file")
+        old=a.evidence(self.c,host,20,t-3600,t-3591)
+        self.assertEqual(len(old["events"]),10)
+        self.assertEqual(old["events"][0]["path"],"/wp-login.php")
+    def test_archive_replayed_rotated_log(self):
+        import datetime as dt
+        t=int(time.time())//3600*3600
+        raw=json.loads(self.line("/wp-login.php?password=private"))
+        raw["StartUTC"]=dt.datetime.fromtimestamp(t-20,dt.timezone.utc).isoformat()
+        line=json.dumps(raw)+"\n";p=Path(self.c["proxy_log"])
+        p.write_text(line)
+        with a.db(self.c) as con:
+            a.collect_http(self.c,con)
+            self.assertEqual(a.archive_events(self.c,con,t+1)["archived"],1)
+            with gzip.open(str(p)+".1.gz","wt") as out:out.write(line)
+            a.collect_http(self.c,con)
+            self.assertEqual(con.execute("SELECT count(*) FROM events").fetchone()[0],0)
+            self.assertEqual(con.execute("SELECT sum(count) FROM archive_chunks").fetchone()[0],1)
+    def test_archive_write_failure_keeps_rows(self):
+        t=int(time.time())//3600*3600
+        row=("fp",t-5,"demo.example.com","http","POST","/wp-login.php",200,"192.0.2.5","{}")
+        with a.db(self.c) as con:
+            con.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)",row);con.commit()
+            with mock.patch.object(a,"write_archive",side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):a.archive_events(self.c,con,t+10)
+            self.assertEqual(con.execute("SELECT count(*) FROM events").fetchone()[0],1)
+            self.assertEqual(con.execute("SELECT count(*) FROM archive_chunks").fetchone()[0],0)
+    def test_archive_corruption_not_reported_as_clean(self):
+        t=int(time.time())//3600*3600
+        row=("fp",t-5,"demo.example.com","http","POST","/wp-login.php",200,"192.0.2.5","{}")
+        with a.db(self.c) as con:
+            con.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)",row);con.commit()
+            a.archive_events(self.c,con,t+10)
+            rec=con.execute("SELECT * FROM archive_chunks").fetchone()
+        p=a.archive_path(self.c,rec[0]);p.write_bytes(b"not gzip")
+        with self.assertRaises(RuntimeError):a.evidence(self.c,"demo.example.com")
+    def test_archive_retention(self):
+        t=int(time.time())//3600*3600
+        row=("fp",t-5,"demo.example.com","http","POST","/wp-login.php",200,"192.0.2.5","{}")
+        with a.db(self.c) as con:
+            con.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)",row);con.commit()
+            a.archive_events(self.c,con,t+10)
+            name=con.execute("SELECT name FROM archive_chunks").fetchone()[0]
+            a.archive_events(self.c,con,t+(a.RETENTION_DAYS+1)*86400)
+            self.assertEqual(con.execute("SELECT count(*) FROM archive_chunks").fetchone()[0],0)
+            self.assertFalse(a.archive_path(self.c,name).exists())
+
 if __name__=="__main__":unittest.main(verbosity=2)
 
