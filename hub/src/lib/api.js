@@ -406,6 +406,14 @@ export function site(siteId) {
     // site" call: each step is separately runnable and separately stoppable,
     // because a rescue that dies halfway and leaves a site part-replaced is
     // worse than one never started.
+    incident: call(
+      () => ({ available: false, reason: 'host_agent_not_enrolled' }),
+      () => http(p('/incident'))
+    ),
+    startIncident: call(
+      () => Promise.reject(new Error('Host agent is not enrolled')),
+      (body) => http(p('/incident/start'), { method: 'POST', body })
+    ),
     rescue: call(
       (step, body) => mock.rescueStep(siteId, step, body),
       (step, body) => http(p(`/rescue/${step}`), { method: 'POST', body: body || {} })
