@@ -114,7 +114,7 @@ function concern(name) {
       if (name === 'overview' && site.url) {
         const [info, checked, recent] = await Promise.allSettled([
           config.live && site.paired && site.secret
-            ? connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, 'site_info', {})
+            ? connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, 'site_info', {})
             : Promise.resolve(null),
           probeSite(site.url, { cacheBust: needsCacheBust(site.hosting), locale: req.locale }),
           events.list(site.id, 12),
@@ -208,7 +208,7 @@ function concern(name) {
       //
       // One failing must not hide the other, so each carries its own error.
       if (name === 'security' && config.live && site.paired && site.url && site.secret) {
-        const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+        const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
         const unwrap = (raw) => {
           const text = raw?.content?.[0]?.text
           return typeof text === 'string' ? JSON.parse(text) : raw
@@ -331,7 +331,7 @@ function concern(name) {
       if (name === 'updates' && config.live && site.paired && site.url && site.secret) {
         try {
           const raw = await connector.callTool(
-            { url: site.url, secret: site.secret, siteKey: site.site_key },
+            { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
             'update_status',
             {}
           )
@@ -357,7 +357,7 @@ function concern(name) {
       if (name === 'backups' && config.live && site.paired && site.url && site.secret) {
         try {
           const raw = await connector.callTool(
-            { url: site.url, secret: site.secret, siteKey: site.site_key }, 'backup_list', {}
+            { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, 'backup_list', {}
           )
           const text = raw?.content?.[0]?.text
           const live = typeof text === 'string' ? JSON.parse(text) : raw
@@ -585,7 +585,7 @@ router.patch('/sites/:id/update-policy', async (req, res, next) => {
     if (site.paired && site.url && site.secret) {
       try {
         await connector.callTool(
-          { url: site.url, secret: site.secret, siteKey: site.site_key },
+          { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
           'set_update_policy',
           policyForConnector(policy)
         )
@@ -659,7 +659,7 @@ router.post('/sites/:id/rescue/:step', async (req, res, next) => {
 
     const payload = step.job ? { ...(req.body || {}), type: step.job } : (req.body || {})
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       step.tool,
       payload
     )
@@ -721,7 +721,7 @@ router.post('/sites/:id/conflict', async (req, res, next) => {
       return res.status(400).json({ message: req.t('sites.brokenUrlRequired') })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'conflict_hunt', url: req.body.url, expect: req.body.expect || '', forbid: req.body.forbid || '' }
     )
@@ -752,7 +752,7 @@ router.post('/sites/:id/scan', async (req, res, next) => {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'security_scan' }
     )
@@ -778,7 +778,7 @@ router.post('/sites/:id/perf', async (req, res, next) => {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'perf', url: req.body?.url || '' }
     )
@@ -837,7 +837,7 @@ router.post('/sites/:id/updates/run', async (req, res, next) => {
       items = requested
     } else {
       const statusRaw = await connector.callTool(
-        { url: site.url, secret: site.secret, siteKey: site.site_key },
+        { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
         'update_status',
         {}
       )
@@ -868,7 +868,7 @@ router.post('/sites/:id/updates/run', async (req, res, next) => {
         : { type: p.kind, name: p.file || p.name }))
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'update_apply', items }
     )
@@ -903,7 +903,7 @@ router.get('/sites/:id/backups/preflight', async (req, res, next) => {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'backup_preflight',
       {}
     )
@@ -929,7 +929,7 @@ router.post('/sites/:id/backups', async (req, res, next) => {
       ? req.body.sections
       : (req.body?.files ? ['db', 'plugins', 'themes', 'uploads'] : ['db'])
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'backup', files: sections.length > 1, sections, label: 'manual' }
     )
@@ -966,7 +966,7 @@ router.post('/sites/:id/backups/:backupId/restore', async (req, res, next) => {
       })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_start',
       { type: 'backup_restore', id: req.params.backupId }
     )
@@ -1029,7 +1029,7 @@ router.get('/sites/:id/backups/:backupId/download', async (req, res, next) => {
     if (!site.paired || !site.url || !site.secret) {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
-    const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+    const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
     const what = req.query.what === 'files' ? 'files' : 'db'
 
     let offset = 0
@@ -1072,7 +1072,7 @@ router.get('/sites/:id/backup-policy', async (req, res, next) => {
     let livePolicy = null
     if (site.paired && site.url && site.secret) {
       try {
-        const raw = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, 'backup_policy_get', {})
+        const raw = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, 'backup_policy_get', {})
         const text = raw?.content?.[0]?.text
         livePolicy = typeof text === 'string' ? JSON.parse(text) : raw
       } catch {
@@ -1094,7 +1094,7 @@ router.put('/sites/:id/backup-policy', async (req, res, next) => {
     const updated = await sites.setBackupPolicy(site.id, site.user_id, patch)
     if (site.paired && site.url && site.secret) {
       try {
-        await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, 'backup_policy_set', {
+        await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, 'backup_policy_set', {
           destination: patch.destination,
           max_daily_backups: patch.maxDaily,
           retention_days: patch.retentionDays,
@@ -1116,7 +1116,7 @@ router.post('/sites/:id/backups/prune', async (req, res, next) => {
     if (!site.paired || !site.url || !site.secret) {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
-    const raw = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, 'backup_prune', req.body || {})
+    const raw = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, 'backup_prune', req.body || {})
     const text = raw?.content?.[0]?.text
     const result = typeof text === 'string' ? JSON.parse(text) : raw
     events.record({
@@ -1220,7 +1220,7 @@ router.get('/sites/:id/jobs/:jobId?', async (req, res, next) => {
       return res.status(400).json({ message: req.t('common.siteNotPaired') })
     }
     const raw = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       'job_status',
       req.params.jobId ? { id: req.params.jobId } : {}
     )
@@ -1273,7 +1273,11 @@ router.patch('/sites/:id/hosting', async (req, res, next) => {
       ...i18nTitle('sites.events.hostingChanged', null, { hosting: updated.hosting, by: req.user?.sub || null }),
     }).catch(() => {})
 
-    res.json({ hosting: describeHosting(updated.hosting, req.locale), serverUrl: publicApiBase(req, updated) })
+    const serverUrl = publicApiBase(req, updated)
+    const callbackSynced = site.paired
+      ? await connector.syncRegionalCallback({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: updated.hosting }, serverUrl).catch(() => false)
+      : false
+    res.json({ hosting: describeHosting(updated.hosting, req.locale), serverUrl, callbackSynced })
   } catch (e) { next(e) }
 })
 
@@ -1340,7 +1344,7 @@ router.post('/sites/:id/ping', async (req, res, next) => {
     if (!site) return
     if (!site.url || !site.secret) return res.status(400).json({ message: req.t('sites.notReadyToPair') })
     try {
-      const { route, ...out } = await connector.ping({ url: site.url, secret: site.secret, siteKey: site.site_key })
+      const { route, ...out } = await connector.ping({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting })
       await sites.markPaired(site.id, { version: out.version })
       const reach = await sites.noteRoute(site.id, route)
       res.json({ ok: true, connector: out, reach })
@@ -1431,7 +1435,7 @@ async function approveProposal(req, res, site, proposalId) {
 async function relayPanelAction(req, res, site, op, args, approved, claimed = null) {
   let result
   try {
-    result = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key }, op, args)
+    result = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, op, args)
     if (result?.isError) throw new Error(result.content?.find((item) => item.type === 'text')?.text || req.t('sites.actionFailed'))
   } catch (e) {
     if (claimed) {

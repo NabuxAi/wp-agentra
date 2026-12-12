@@ -176,8 +176,14 @@ export async function viaPeer(url, { method = 'GET', headers = {}, body = null }
  * `idempotent` marks a request that may safely be sent twice (a ping, a
  * read-only tool); only those are retried through the peer after a timeout.
  */
-export async function connectorFetch(url, init = {}, { idempotent = false, singleAttempt = false } = {}) {
+export async function connectorFetch(url, init = {}, { idempotent = false, singleAttempt = false, route = null } = {}) {
   const peerInit = { method: init.method || 'GET', headers: init.headers || {}, body: init.body ?? null }
+  // An explicitly selected region is strict: never silently send to another region.
+  if (route === 'direct') return fetch(url, init)
+  if (route === 'peer') {
+    if (!isConfigured()) throw new Error('Selected regional relay is not configured')
+    return viaPeer(url, peerInit)
+  }
   // Mutations must not switch roads after an ambiguous peer or origin error.
   // The one unambiguous case: the direct connection never opened, so the
   // request was never sent and cannot have run — the peer may carry it.

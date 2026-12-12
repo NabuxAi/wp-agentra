@@ -19,7 +19,7 @@
   },
   "egress": {
     "label": "Which server should our requests go out from?",
-    "hint": "The default follows the country. If checks are not reaching the site, change it manually.",
+    "hint": "Choose one region for both directions. Explicit region selection overrides custom callback URLs.",
     "auto": "Automatic (based on country)",
     "ir": "Server inside Iran",
     "intl": "International server"
@@ -30,7 +30,7 @@
   },
   "current": {
     "title": "Current callback address",
-    "hint": "The plugin on your site picks up this address the next time it reads its settings."
+    "hint": "This is the address for your existing pairing. If synchronization failed, copy it into Hub Connector Mode without changing your key."
   },
   "traits": {
     "title": "Known limitations of this host"
@@ -53,5 +53,7 @@
     "check": "Check connection",
     "checkOk": "Connected: the site accepted a signed request (plugin {version}).",
     "checkFailed": "The connection check failed."
-  }
+  },
+  "synced": "Saved; plugin callback route synchronized.",
+  "syncPending": "Saved on the hub. Update the plugin URL below if it could not synchronize."
 }

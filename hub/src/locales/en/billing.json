@@ -39,7 +39,7 @@
     "notActive": "Payment is not active yet.",
     "disabled": "Disabled",
     "note": "No charges are being made right now. To activate payment, contact the sales team.",
-    "gateway": "Aqayepardakht",
+    "gateway": "the secure payment gateway",
     "gatewayNote": "Pay by any Shetab bank card on the gateway’s secure page.",
     "enabled": "Active",
     "noCardStored": "Your card details are entered on the bank’s page and are never stored here."

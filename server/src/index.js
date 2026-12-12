@@ -22,7 +22,7 @@ import monitorsRouter from './routes/monitors.js'
 import pushRouter from './routes/push.js'
 import adminRouter from './routes/admin.js'
 import paymentsCallbackRouter from './routes/payments-callback.js'
-import { paymentsConfigured } from './payments.store.js'
+import { paymentsConfigured, activeGateway } from './payments.store.js'
 import billingRouter from './routes/billing.js'
 import { billing } from './billing.store.js'
 import { sites } from './store.js'
@@ -115,7 +115,7 @@ export function createApp() {
   // Public: the price list is shown to anonymous visitors on /pricing.
   app.get('/v1/billing/plans', (req, res) => res.json(billing.localizePlans(req.locale, plans)))
   // Public: whether this server can take an online payment, for the price page.
-  app.get('/v1/billing/availability', (_req, res) => res.json({ payment: { configured: paymentsConfigured(), gateway: paymentsConfigured() ? 'aqayepardakht' : null } }))
+  app.get('/v1/billing/availability', (_req, res) => res.json({ payment: { configured: paymentsConfigured(), gateway: activeGateway() } }))
   // Protected: everything the hub reads after login.
   // The real billing router must be mounted before the account router:
   // account.js keeps an honest NOT_BUILT stub for GET /billing, and Express

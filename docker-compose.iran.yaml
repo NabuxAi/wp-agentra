@@ -56,6 +56,9 @@ services:
       ASSISTANT_URL: ${ASSISTANT_URL:-https://gate.nabuxai.ir/v1}
       ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
       AQAYEPARDAKHT_PIN: ${AQAYEPARDAKHT_PIN:-}
+      NABUPAY_URL: ${NABUPAY_URL:-https://pay.nabuxai.ir}
+      NABUPAY_APP_ID: ${NABUPAY_APP_ID:-generic-client}
+      NABUPAY_SECRET: ${NABUPAY_SECRET:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-nabu-smart}
       # سامانه‌های اطلاع‌رسانی بومی (بدون وابستگی به تلگرام در زمان فیلترینگ)
       SMS_URL: ${SMS_URL:-}

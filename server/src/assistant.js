@@ -128,7 +128,7 @@ export async function gatherFacts(site, locale = DEFAULT_LOCALE) {
     return facts
   }
 
-  const target = { url: site.url, secret: site.secret, siteKey: site.site_key }
+  const target = { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }
   const [info, updates, backups, preflight] = await Promise.allSettled([
     connector.callTool(target, 'site_info', {}),
     connector.callTool(target, 'update_status', {}),
@@ -348,7 +348,7 @@ async function runToolCall(site, level, call, proposals, locale) {
 
   try {
     const result = await connector.callTool(
-      { url: site.url, secret: site.secret, siteKey: site.site_key },
+      { url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting },
       name,
       args,
     )

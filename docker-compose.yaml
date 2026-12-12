@@ -99,6 +99,9 @@ services:
       - PEER_PANEL_URL=${PEER_PANEL_URL:-}
       # Online payment: the Aqayepardakht gateway PIN (merchant code). Empty = payment honestly off.
       - AQAYEPARDAKHT_PIN=${AQAYEPARDAKHT_PIN:-}
+      - NABUPAY_URL=${NABUPAY_URL:-https://pay.nabuxai.ir}
+      - NABUPAY_APP_ID=${NABUPAY_APP_ID:-generic-client}
+      - NABUPAY_SECRET=${NABUPAY_SECRET:-}
       # Links inside emails (password reset, invitations, alerts).
       - PUBLIC_PANEL_URL=${PUBLIC_PANEL_URL:-${SERVICE_URL_HUB:-}}
     depends_on:
