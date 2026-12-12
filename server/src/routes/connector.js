@@ -11,6 +11,39 @@ import { config } from '../config.js'
 import { limiter, clientIp } from '../security/ratelimit.js'
 
 const router = Router()
+
+const peerCallbackLimit = limiter('peer-connector-callback', {
+  limit: 120, windowMs: 60_000, keyFn: req => clientIp(req, { trustProxy: config.trustProxy }),
+})
+const PEER_CALLBACK_ACTIONS = new Set(['register', 'report', 'wordpress-access'])
+
+// The peer never trusts or re-signs a plugin callback. Its original nonce,
+// timestamp, signature and raw body reach the owner server, which authenticates it.
+router.post('/peer/connector/:action', peerCallbackLimit, async (req, res) => {
+  const action = req.params.action
+  if (!PEER_CALLBACK_ACTIONS.has(action)) return res.sendStatus(404)
+  if (!config.peerRelay.url || !config.peerRelay.secret) return res.sendStatus(503)
+  const headers = { 'Content-Type': 'application/json' }
+  for (const name of ['X-DigiWP-Timestamp', 'X-DigiWP-Nonce', 'X-DigiWP-Signature', 'X-DigiWP-Site']) {
+    const value = req.get(name)
+    if (!value || value.length > 256) return res.sendStatus(401)
+    headers[name] = value
+  }
+  if (!/^\d{10,12}$/.test(headers['X-DigiWP-Timestamp']) ||
+      Math.abs(Date.now()/1000 - Number(headers['X-DigiWP-Timestamp'])) > 300 ||
+      !/^[a-f0-9]{32}$/.test(headers['X-DigiWP-Nonce']) ||
+      !/^[a-f0-9]{64}$/.test(headers['X-DigiWP-Signature']) || !req.rawBody) return res.sendStatus(401)
+  try {
+    const upstream = await fetch(config.peerRelay.url + '/connector/' + action, {
+      method: 'POST', headers, body: req.rawBody,
+      redirect: 'error', signal: AbortSignal.timeout(12000),
+    })
+    const text = await upstream.text()
+    res.status(upstream.status).type('application/json').send(text)
+  } catch {
+    res.status(502).json({ ok: false, message: 'Regional callback relay unavailable' })
+  }
+})
 // Idempotent with the app-level middleware; keeps req.t/req.locale present
 // when a router is mounted on its own (tests build bare apps).
 router.use(i18nMiddleware)

@@ -134,7 +134,7 @@ export async function generateDesign(site,userId,input,{modelRequest=fetch,callT
   if(!config.live||!site?.paired||!site?.secret||!site?.url) throw new DesignStudioError('Live paired site required.',409)
   if(ref.kind==='url')await assertPublicReferenceHost(new URL(ref.url).hostname,dnsResolver)
   rate(String(userId))
-  const target={url:site.url,secret:site.secret,siteKey:site.site_key}
+  const target={url:site.url,secret:site.secret,siteKey:site.site_key, hosting: site.hosting}
   const comparison=await inspectBuilders(site,{callTool})
   const choice=String(input?.builder||'auto')
   if(choice!=='auto' && !BUILDER_IDS.includes(choice)) throw new DesignStudioError('Unknown builder.',400)
@@ -205,7 +205,7 @@ export async function createDesignDraft(site,userId,id,{callTool=connector.callT
     throw new DesignStudioError('Preview expired or already used; generate again.',409)
   if(!config.live||!site.paired||!site.secret) throw new DesignStudioError('Live connector unavailable.',409)
   entry.used=true // No automatic retry after a possibly-successful remote request.
-  const result=toolData(await callTool({url:site.url,secret:site.secret,siteKey:site.site_key},
+  const result=toolData(await callTool({url:site.url,secret:site.secret,siteKey:site.site_key, hosting: site.hosting},
     entry.payload.tool,entry.payload.args))
   const postId=Number(result.post_id??result.id??result.data?.id)
   const status=result.status??result.data?.status

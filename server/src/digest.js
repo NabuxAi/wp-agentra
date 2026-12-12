@@ -51,7 +51,7 @@ export async function scanAllSites() {
   const rows = await all("SELECT * FROM sites WHERE paired = true AND url <> '' AND secret <> '' ORDER BY created_at")
   const results = []
   for (const s of rows) {
-    const site = { url: s.url, secret: s.secret, siteKey: s.site_key }
+    const site = { url: s.url, secret: s.secret, siteKey: s.site_key, hosting: s.hosting }
 
     // While we have the site on the line anyway, learn which plugin version it
     // is actually running. Registration only fires when the plugin announces
