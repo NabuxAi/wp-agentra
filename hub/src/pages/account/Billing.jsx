@@ -6,7 +6,7 @@ import { Button, Badge, NotMeasured } from '../../components/index.js'
 import Trans from '../../components/Trans.jsx'
 import { t, num, digits, date } from '../../lib/i18n.js'
 import { account, ApiError } from '../../lib/api.js'
-import { INVOICE_BADGE } from '../../lib/pricing.js'
+import { INVOICE_BADGE, canRequestPilot } from '../../lib/pricing.js'
 
 const head = () => ({ title: t('billing.title'), subtitle: t('billing.subtitle') })
 
@@ -72,6 +72,7 @@ export default function Billing() {
   }, [])
 
   async function requestPilot(planId) {
+    if (!canRequestPilot(data?.billing?.subscription)) return
     setRequesting(planId)
     setRequestOk(null)
     try {
@@ -87,6 +88,13 @@ export default function Billing() {
         }))
       }
     } catch (e) {
+      if (['already_paid', 'pilot_already_used'].includes(e?.data?.code)) {
+        try {
+          const billing = await account.billing()
+          setData((prev) => ({ ...prev, billing }))
+          return
+        } catch { /* show the original error if refresh failed */ }
+      }
       setRequestOk({
         planId,
         // A raw English «Not Found» from an unmounted endpoint tells the user
@@ -135,7 +143,7 @@ export default function Billing() {
   const invoiceList = billing?.invoices?.list || []
   // Pilot access: once per account, never over a running trial or a paid plan
   // (the server refuses the same cases with 409).
-  const canPilot = subscription && !subscription.pilotRequested && !subscription.isTrialing && subscription.status !== 'active'
+  const canPilot = canRequestPilot(subscription)
   const currentPlan = subscription?.plan
   const currentPlanLimit = currentPlan?.siteLimit ?? null
   const capReached = currentPlanLimit != null && (subscription?.sitesUsed || 0) >= currentPlanLimit
@@ -171,7 +179,7 @@ export default function Billing() {
         <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', background: 'var(--gd-warning-bg)', border: '1px solid var(--gd-warning)', borderRadius: 'var(--gd-radius-lg)', padding: '15px 18px', marginBottom: 24 }}>
           <Icon name="alert-triangle" size={19} style={{ color: 'var(--gd-warning)', flex: '0 0 auto', marginTop: 1 }} />
           <div style={{ fontSize: 13, lineHeight: 1.8, color: 'var(--gd-text-secondary)' }}>
-            <b style={{ color: 'var(--gd-text)' }}>{t('billing.paidExpired.lead')}</b>{' '}{t('billing.paidExpired.body')}
+            <b style={{ color: 'var(--gd-text)' }}>{t('billing.paidExpired.lead')}</b>{' '}{t('billing.paidExpired.body')} {!paymentConfigured && t('pricing.paymentUnavailable')}
           </div>
         </div>
       )}
@@ -344,7 +352,7 @@ export default function Billing() {
                 </Button>
               )}
               {!paymentConfigured && !canPilot && isCurrent && (
-                <Button variant="secondary" size="sm" fullWidth disabled>{t('billing.yourCurrentPlan')}</Button>
+                <Button variant="secondary" size="sm" fullWidth disabled>{subscription?.paidExpired ? t('pricing.unavailable') : t('billing.yourCurrentPlan')}</Button>
               )}
               {requested && (
                 <div style={{ fontSize: 12, color: requestOk.error ? 'var(--gd-danger)' : 'var(--gd-success-text)', textAlign: 'center' }}>

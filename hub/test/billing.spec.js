@@ -25,6 +25,7 @@ async function setup(page, { configured = true, sub = subscription(), invoices =
     if (path === '/api/auth/me' || path === '/api/profile') return route.fulfill({ json: user })
     if (path === '/api/sites') return route.fulfill({ json: [] })
     if (path === '/api/billing/plans') return route.fulfill({ json: plans })
+    if (path === '/api/billing/availability') return route.fulfill({ json: { payment: { configured } } })
     if (path === '/api/billing') {
       return route.fulfill({ json: { subscription: sub, provenance: { live: ['subscriptions'] }, payment: { configured, months: [1, 3, 6, 12], provenance: { unavailable: configured ? null : 'No gateway.' } }, invoices: { provenance: { live: ['invoices'] }, list: invoices } } })
     }
@@ -76,4 +77,35 @@ test('a pending payment can be checked again and turns paid', async ({ page }) =
   await page.getByRole('button', { name: 'Check again' }).click()
   await expect(page.getByText(/Payment received/)).toBeVisible()
   expect(calls.some((c) => c.method === 'POST' && c.path === '/api/billing/invoices/inv_1/recheck')).toBe(true)
+})
+
+test('paid accounts never see or call pilot on pricing when payment is unavailable', async ({ page }) => {
+  const sub = subscription({ status: 'active', isTrialing: false, trialState: 'ended', isPaid: true, pilotRequested: false })
+  const calls = await setup(page, { configured: false, sub })
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto('/pricing')
+  await expect(page.getByRole('button', { name: 'Manage subscription' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Request pilot access' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Online payment unavailable' })).toHaveCount(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  await page.getByRole('button', { name: 'Manage subscription' }).click()
+  await expect(page).toHaveURL(/\/app\/billing$/)
+  expect(calls.some(c => c.path === '/api/billing/request-pilot')).toBe(false)
+})
+
+test('expired paid account renews via checkout, not pilot access', async ({ page }) => {
+  const sub = subscription({ status: 'active', isTrialing: false, trialState: 'ended', isPaid: false, paidExpired: true, pilotRequested: false })
+  const calls = await setup(page, { configured: true, sub })
+  await page.goto('/pricing')
+  await expect(page.getByText(/previous paid period has ended/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Request pilot access' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Renew', exact: true }).click()
+  await expect(page).toHaveURL(/\/checkout\?plan=pro&months=12$/)
+  expect(calls.some(c => c.path === '/api/billing/request-pilot')).toBe(false)
+})
+
+test('unused expired trial still sees pilot request on pricing', async ({ page }) => {
+  await setup(page, { configured: false, sub: subscription({ status: 'trialing', trialState: 'expired', isTrialing: false, pilotRequested: false }) })
+  await page.goto('/pricing')
+  await expect(page.getByRole('button', { name: 'Request pilot access' })).toHaveCount(3)
 })

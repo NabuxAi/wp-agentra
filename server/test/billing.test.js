@@ -222,6 +222,21 @@ if (!dsn) {
     assert.equal(now.plan.id, 'pro')
   })
 
+  test('pilot cannot replace active or expired paid periods', async () => {
+    const user = await makeUser()
+    await billing.grant(user.id, 'agency', 30, 'test-operator')
+    for (const expired of [false, true]) {
+      if (expired) await query('UPDATE subscriptions SET current_period_end = $2 WHERE user_id = $1', [user.id, Date.now() - 1000])
+      const before = await billing.forUser(user.id)
+      await assert.rejects(billing.requestPilot(user.id, 'base'), e => e.status === 409 && e.code === 'already_paid')
+      const after = await billing.forUser(user.id)
+      assert.equal(after.plan.id, 'agency')
+      assert.equal(after.currentPeriodEnd, before.currentPeriodEnd)
+      assert.equal(after.status, 'active')
+      assert.equal(after.paidExpired, expired)
+    }
+  })
+
   test('billing endpoints require authentication', async () => {
     const app = express()
     app.use(express.json())
