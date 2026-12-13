@@ -61,6 +61,8 @@ jobs:
           bash scripts/build-standalone-bridge.sh
           bash scripts/build-wporg-bridge.sh
           php scripts/test-agentra-regressions.php
+          php scripts/test-digiwp-guard.php
+          python3 deploy/test_incident_agent.py
 
       - name: Test
         working-directory: server

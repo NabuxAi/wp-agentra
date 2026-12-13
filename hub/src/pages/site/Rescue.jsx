@@ -7,6 +7,7 @@ import { digits, num, t } from '../../lib/i18n.js'
 import Trans from '../../components/Trans.jsx'
 import { site as siteApi } from '../../lib/api.js'
 import { useTask } from '../../lib/tasks.jsx'
+import IncidentPanel from './IncidentPanel.jsx'
 
 /**
  * Rescue — recovering a site compromised past the point where any scanner can
@@ -159,6 +160,8 @@ export default function Rescue() {
         title={t('rescue.title')}
         subtitle={t('rescue.subtitle')}
       />
+
+      <IncidentPanel siteId={siteId} />
 
       {/* The premise, stated once. Without it the steps look arbitrary. */}
       <div style={{ background: 'var(--gd-bg-subtle)', border: '1px solid var(--gd-border)', borderRadius: 'var(--gd-radius-lg)', padding: '16px 20px', marginBottom: 20 }}>

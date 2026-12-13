@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { callIncidentAgent } from '../incident-agent.js'
 import { config, publicApiBase } from '../config.js'
 import { sites } from '../store.js'
 import { siteData } from '../seed.js'
@@ -614,6 +615,28 @@ router.patch('/sites/:id/update-policy', async (req, res, next) => {
       siteId: site.id, kind: 'policy', severity: 'info',
       ...i18nTitle('sites.events.policyChanged', null, { policy, refused, pushed }),
     })
+  } catch (e) { next(e) }
+})
+
+// Emergency containment bypasses PHP and is only available to the pinned
+// site owner on an enrolled, dedicated host. No browser-provided host/path.
+router.get('/sites/:id/incident', async (req, res, next) => {
+  try {
+    const site = await loadOwnerSite(req, res)
+    if (!site) return
+    const out = await callIncidentAgent(site)
+    res.json(out)
+  } catch (e) { next(e) }
+})
+router.post('/sites/:id/incident/start', async (req, res, next) => {
+  try {
+    const site = await loadOwnerSite(req, res)
+    if (!site) return
+    if (req.body?.confirm !== true) return res.status(400).json({ message: 'Explicit emergency isolation confirmation required' })
+    const out = await callIncidentAgent(site, { start: true, confirm: true })
+    if (!out.available || out.error) return res.status(out.status || 409).json({ message: out.error || 'Host agent is not enrolled' })
+    res.status(202).json(out)
+    events.record({ siteId: site.id, kind: 'rescue', severity: 'warning', title: 'Emergency recovery requested', detail: { incident_id: out.incident_id, requested_by: req.user.sub } }).catch(() => {})
   } catch (e) { next(e) }
 })
 

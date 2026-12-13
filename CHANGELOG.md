@@ -1,3 +1,9 @@
+## 3.9.12 - DigiWP Guard
+
+- Detect unexpected executables outside wp-content and malicious SEO sitemap indicators.
+- Quarantine high-confidence isolated malware with hash-verified evidence, an inert 403 PHP replacement and a five-minute WP-Cron schedule. Review ambiguous custom files without changing them.
+- Expose Guard scan completeness and containment history in synchronous and queued security scans.
+
 # گزارش تغییرات DigiWP Platform
 
 نسخهٔ پلتفرم شامل پنل کاربری (`hub`) و سرور واسط (`server`) است.

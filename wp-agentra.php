@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.11
+ * Version: 3.9.12
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.11' );
+define( 'CB_VERSION', '3.9.12' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -918,7 +918,7 @@ function cb_core_integrity() {
 	// robots.txt, favicons and host control files next to index.php.
 	foreach ( (array) glob( $root . '/*.php' ) as $path ) {
 		$rel = basename( $path );
-		if ( ! isset( $sums[ $rel ] ) && 'wp-config.php' !== $rel ) {
+		if ( ! isset( $sums[ $rel ] ) && ! in_array( $rel, array( 'wp-config.php', 'wp-config-docker.php' ), true ) && @file_get_contents( $path ) !== cb_guard_stub() ) {
 			$unexpected[] = $rel;
 		}
 	}
@@ -957,7 +957,7 @@ function cb_core_strays( $dir, $root, $sums ) {
 			continue;
 		}
 		$rel = ltrim( str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) ) ), '/' );
-		if ( ! isset( $sums[ $rel ] ) ) {
+		if ( ! isset( $sums[ $rel ] ) && ( ! cb_guard_executable( $rel ) || @file_get_contents( $file->getPathname() ) !== cb_guard_stub() ) ) {
 			$out[] = $rel;
 			if ( count( $out ) >= 500 ) {
 				break; // a core dir full of strays is already answered
@@ -1876,7 +1876,7 @@ function cb_rescue_leftovers() {
 		foreach ( $it as $f ) {
 			if ( ! $f->isFile() ) { continue; }
 			if ( false !== strpos( $f->getPathname(), '/cb-backups/' ) ) { continue; }
-			if ( in_array( strtolower( $f->getExtension() ), array( 'php', 'phtml', 'php5', 'phar' ), true ) ) {
+			if ( in_array( strtolower( $f->getExtension() ), array( 'php', 'phtml', 'php5', 'phar' ), true ) && @file_get_contents( $f->getPathname() ) !== cb_guard_stub() ) {
 				$found[] = array( 'path' => str_replace( ABSPATH, '', $f->getPathname() ),
 					'severity' => 'critical', 'why' => 'executable PHP inside the media library' );
 			}
@@ -1902,7 +1902,7 @@ function cb_rescue_leftovers() {
 
 	// Loose PHP straight in wp-content, which ships with none of its own.
 	foreach ( (array) glob( $content . '/*.php' ) as $p ) {
-		if ( in_array( basename( $p ), array( 'advanced-cache.php', 'object-cache.php', 'db.php', 'maintenance.php', 'install.php', 'index.php' ), true ) ) { continue; }
+		if ( in_array( basename( $p ), array( 'advanced-cache.php', 'object-cache.php', 'db.php', 'maintenance.php', 'install.php', 'index.php' ), true ) || @file_get_contents( $p ) === cb_guard_stub() ) { continue; }
 		$found[] = array( 'path' => str_replace( ABSPATH, '', $p ), 'severity' => 'critical',
 			'why' => 'stray PHP at the root of wp-content' );
 	}
@@ -2186,6 +2186,7 @@ function cb_rule_matches( $rule, $c, $lower ) {
 }
 
 function cb_scan_signature( $c ) {
+	if ( in_array( hash( 'sha256', $c ), cb_guard_known_hashes(), true ) ) { return array( 'severity' => 'critical', 'signature' => 'ConfirmedMalwareSHA256' ); }
 	if ( strpos( $c, 'cb_scan_signature' ) !== false || strpos( $c, 'cb_match_signature' ) !== false || strpos( $c, 'cb_op_security_scan' ) !== false || strpos( $c, 'cb_rule_matches' ) !== false ) {
 		return null; // never flag our own detector
 	}
@@ -2217,10 +2218,170 @@ function cb_scan_signature( $c ) {
 	return null;
 }
 
+// DigiWP Guard: report unexpected executable files and automatically contain
+// high-confidence isolated backdoors without deleting evidence.
+function cb_guard_stub() {
+	return "<?php\n// DigiWP Guard: quarantined executable.\nhttp_response_code(403);\nexit;\n";
+}
+function cb_guard_known_hashes() {
+	return array(
+		'c578fb9a8efefc5b6489a82a200c55a57bc3114dae2d0c34da9bd81ef04b71e3',
+		'e4400fabd3b3a43f74e57067e4cd36c0742394f89f2026f82a3c7b2ec15d844a',
+		'65ec30a2e34759ef9abffcc5786496c075f85b43d9ef29a62230869a1e30a3b7',
+		'b1153f84e2ae9732e3da167758e485dbe9a1453d5c111a166a570b4788f19868',
+		'205d412c3b2636d923db26607ed3517113c42e1d3be985af879cdae1bff2895f',
+		'a32d8a7c076095f192c58a288fbe4550d47e1ce95899151d6b3d9bcd06dda920',
+		'432c8d7ec6843b1c517c1ca66997423fa815592e51fec9395e2b3483694b9153',
+	);
+}
+function cb_guard_classify( $rel, $body, $unexpected = true ) {
+	if ( $body === cb_guard_stub() ) { return null; }
+	$hash = hash( 'sha256', $body );
+	if ( in_array( $hash, cb_guard_known_hashes(), true ) ) {
+		return array( 'severity' => 'critical', 'signature' => 'ConfirmedMalwareSHA256', 'auto' => true );
+	}
+	if ( ! $unexpected ) { return null; }
+	$php = preg_match( '/<\?(?:php\b|=)/i', $body );
+	if ( ! $php ) { return null; }
+	// A packed executable outside normal plugin/theme/core files. Do not
+	// quarantine legitimate custom PHP just for using a single encoder.
+	$code = '';
+	foreach ( token_get_all( $body ) as $token ) {
+		if ( is_array( $token ) ) {
+			$code .= in_array( $token[0], array( T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE, T_INLINE_HTML ), true ) ? ' ' : $token[1];
+		} else { $code .= $token; }
+	}
+	$packed = preg_match( '/\b(?:base64_decode|gzinflate|gzuncompress|gzdecode)\s*\(/i', $code );
+	$exec = preg_match( '/\b(?:eval|assert)\s*\(/i', $code );
+	$direct = preg_match( '/\b(?:eval|assert|system|exec|shell_exec|passthru)\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)\s*\[/i', $code );
+	$spam = preg_match( '/(?:sitemap|<urlset)/i', $body ) && preg_match( '/(?:googlebot|robots\.txt)/i', $body ) && preg_match( '/(?:file_put_contents|curl_exec|base64_decode)/i', $body );
+	if ( ( $packed && $exec ) || $direct ) {
+		return array( 'severity' => 'critical', 'signature' => 'UnexpectedExecutableMalware', 'auto' => true );
+	}
+	if ( $spam ) { return array( 'severity' => 'suspicious', 'signature' => 'PossibleSeoSpam', 'auto' => false ); }
+	// A normal empty media index or a custom integration is not automatically
+	// quarantined on path alone.
+	if ( preg_match( '/^\s*<\?php\s*(?:\/\/[^\r\n]*\s*)?(?:\?>)?\s*$/i', $body ) ) { return null; }
+	return array( 'severity' => 'suspicious', 'signature' => 'UnexpectedExecutable', 'auto' => false );
+}
+function cb_guard_executable( $p ) {
+	return (bool) preg_match( '/\.(?:php[0-9]*|phtml|pht|phar)$/i', $p );
+}
+function cb_guard_findings() {
+	$root = rtrim( ABSPATH, '/\\' );
+	$sum = cb_core_checksums( get_bloginfo( 'version' ), get_locale() );
+	if ( is_wp_error( $sum ) && 'en_US' !== get_locale() ) { $sum = cb_core_checksums( get_bloginfo( 'version' ), 'en_US' ); }
+	$manifest_ok = is_array( $sum ) && ! empty( $sum );
+	$paths = array();
+	$exclude = array( 'wp-config.php', 'wp-config-docker.php', 'wp-config-sample.php' );
+	foreach ( (array) glob( $root . '/*' ) as $p ) {
+		$r = basename( $p );
+		if ( cb_guard_executable( $r ) && ! in_array( $r, $exclude, true ) && ( ! $manifest_ok || ! isset( $sum[$r] ) ) ) { $paths[$p] = $manifest_ok; }
+	}
+	$upload = wp_get_upload_dir();
+	$upload_dir = ! empty( $upload['basedir'] ) ? rtrim( $upload['basedir'], '/\\' ) : WP_CONTENT_DIR . '/uploads';
+	foreach ( array( $root . '/wp-admin', $root . '/wp-includes', $upload_dir ) as $dir ) {
+		if ( ! is_dir( $dir ) || is_link( $dir ) ) { continue; }
+		$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD );
+		foreach ( $it as $f ) {
+			if ( ! $f->isFile() || $f->isLink() || ! cb_guard_executable( $f->getFilename() ) ) { continue; }
+			$p = $f->getPathname();
+			if ( strpos( $p, '/cb-backups/' ) !== false ) { continue; }
+			$r = ltrim( substr( $p, strlen( $root ) ), '/' );
+			$uploads = strpos( $p, $upload_dir . '/' ) === 0;
+			if ( $uploads || ! $manifest_ok || ! isset( $sum[$r] ) ) { $paths[$p] = $uploads || $manifest_ok; }
+		}
+	}
+	$dropins = array( 'index.php', 'advanced-cache.php', 'object-cache.php', 'db.php', 'maintenance.php', 'install.php', 'sunrise.php', 'fatal-error-handler.php', 'php-error.php' );
+	foreach ( (array) glob( WP_CONTENT_DIR . '/*' ) as $p ) {
+		if ( cb_guard_executable( $p ) && ! in_array( basename( $p ), $dropins, true ) ) { $paths[$p] = true; }
+	}
+	$hits = array(); $errors = array();
+	foreach ( $paths as $p => $unexpected ) {
+		if ( ! is_file( $p ) || is_link( $p ) ) { continue; }
+		$real = realpath( $p );
+		if ( ! $real || strpos( $real, $root . '/' ) !== 0 ) { continue; }
+		$r = substr( $real, strlen( $root ) + 1 );
+		if ( filesize( $real ) > 3000000 ) {
+			if ( $unexpected ) { $errors[] = $r . ': size limit'; }
+			continue;
+		}
+		$body = @file_get_contents( $real );
+		if ( false === $body ) { $errors[] = $r . ': unreadable'; continue; }
+		$m = cb_guard_classify( $r, $body, $unexpected );
+		if ( $m ) {
+			$hits[] = array_merge( $m, array( 'file' => $r, 'path' => $r, 'sha256' => hash( 'sha256', $body ), 'bytes' => strlen( $body ), 'modified' => gmdate( 'c', filemtime( $real ) ), 'source' => 'integrity_guard' ) );
+		}
+	}
+	return array( 'findings' => $hits, 'manifest_ok' => $manifest_ok, 'errors' => $errors );
+}
+function cb_guard_contain( $hit ) {
+	if ( empty( $hit['auto'] ) || 'critical' !== $hit['severity'] ) { return 'review'; }
+	$root = rtrim( ABSPATH, '/\\' );
+	$rel = $hit['path'];
+	if ( ! cb_guard_executable( $rel ) || preg_match( '~(?:^|/)\.\.(?:/|$)~', $rel ) ) { return 'invalid_path'; }
+	$p = $root . '/' . $rel;
+	if ( is_link( $p ) || realpath( $p ) !== $p || ! is_file( $p ) ) { return 'path_changed'; }
+	$body = @file_get_contents( $p );
+	if ( false === $body || ! hash_equals( $hit['sha256'], hash( 'sha256', $body ) ) ) { return 'changed_since_scan'; }
+	// Keep non-executable evidence in a non-autoloaded private database option.
+	// Do not expose the original code in the scan result or a public directory.
+	$key = 'cb_guard_evidence_' . $hit['sha256'];
+	$encoded = base64_encode( $body );
+	add_option( $key, $encoded, '', false );
+	if ( get_option( $key, '' ) !== $encoded ) { return 'evidence_write_failed'; }
+	$tmp = @tempnam( dirname( $p ), '.cbguard-' );
+	if ( ! $tmp || dirname( $tmp ) !== dirname( $p ) ) { if ( $tmp ) { @unlink( $tmp ); } return 'directory_not_writable'; }
+	$stub = cb_guard_stub();
+	if ( strlen( $stub ) !== @file_put_contents( $tmp, $stub, LOCK_EX ) || ! @chmod( $tmp, 0644 ) || is_link( $p ) || ! hash_equals( $hit['sha256'], (string) @hash_file( 'sha256', $p ) ) || ! @rename( $tmp, $p ) ) {
+		@unlink( $tmp ); return 'containment_failed';
+	}
+	if ( function_exists( 'opcache_invalidate' ) ) { @opcache_invalidate( $p, true ); }
+	return preg_match( '/\.php$/i', $rel ) ? 'blocked_403' : 'contained_inert';
+}
+function cb_guard_run() {
+	$lock = 'cb_guard_lock';
+	if ( ! add_option( $lock, time(), '', false ) ) {
+		if ( (int) get_option( $lock ) > time() - 900 ) { return array( 'running' => true ); }
+		delete_option( $lock );
+		if ( ! add_option( $lock, time(), '', false ) ) { return array( 'running' => true ); }
+	}
+	try {
+		$out = cb_guard_findings();
+		$out['actions'] = array();
+		foreach ( $out['findings'] as $hit ) {
+			if ( empty( $hit['auto'] ) ) { continue; }
+			$out['actions'][] = array( 'path' => $hit['path'], 'sha256' => $hit['sha256'], 'result' => cb_guard_contain( $hit ), 'at' => gmdate( 'c' ) );
+		}
+		$out['scanned_at'] = gmdate( 'c' );
+		$history = get_option( 'cb_guard_history', array() );
+		if ( ! is_array( $history ) ) { $history = array(); }
+		update_option( 'cb_guard_history', array_slice( array_merge( $out['actions'], $history ), 0, 200 ), false );
+		update_option( 'cb_guard_last_run', $out, false );
+		return $out;
+	} finally { delete_option( $lock ); }
+}
+add_filter( 'cron_schedules', function ( $schedules ) {
+	$schedules['cb_guard_5min'] = array( 'interval' => 300, 'display' => 'DigiWP Guard (5 minutes)' );
+	return $schedules;
+} );
+add_action( 'init', function () {
+	if ( ! wp_next_scheduled( 'cb_guard_cron' ) ) { wp_schedule_event( time() + 60, 'cb_guard_5min', 'cb_guard_cron' ); }
+} );
+add_action( 'cb_guard_cron', 'cb_guard_run' );
+if ( function_exists( 'register_deactivation_hook' ) ) { register_deactivation_hook( CB_PLUGIN_FILE, function () { wp_clear_scheduled_hook( 'cb_guard_cron' ); } ); }
+function cb_guard_robots_warning( $body ) {
+	if ( stripos( $body, '<script' ) !== false ) { return 'robots.txt contains an injected <script> tag'; }
+	if ( preg_match_all( '~^\s*sitemap:\s*https?://[^\s]+/sitemap[0-9]+\.xml\s*$~im', $body, $m ) >= 2 ) { return 'robots.txt contains multiple numbered sitemaps; verify provenance'; }
+	return null;
+}
+
+
 function cb_op_security_scan( $args = array() ) {
 	$limit = isset( $args['max_files'] ) ? max( 1000, (int) $args['max_files'] ) : 60000;
 
-	$hits    = array();
+	$guard = cb_guard_findings();
+	$hits = $guard['findings'];
 	$scanned = 0;
 	if ( is_dir( WP_CONTENT_DIR ) ) {
 		$it = new RecursiveIteratorIterator(
@@ -2233,7 +2394,7 @@ function cb_op_security_scan( $args = array() ) {
 				continue;
 			}
 			$p = str_replace( '\\', '/', $file->getPathname() );
-			if ( strpos( $p, '/node_modules/' ) !== false || strpos( $p, '/.git/' ) !== false || strpos( $p, '/vendor/' ) !== false ) {
+			if ( strpos( $p, '/node_modules/' ) !== false || strpos( $p, '/.git/' ) !== false || strpos( $p, '/vendor/' ) !== false || strpos( $p, '/cb-backups/' ) !== false ) {
 				continue;
 			}
 			$ext = strtolower( $file->getExtension() );
@@ -2270,9 +2431,7 @@ function cb_op_security_scan( $args = array() ) {
 	$resp             = wp_remote_get( home_url( '/robots.txt' ), array( 'timeout' => 10 ) );
 	if ( ! is_wp_error( $resp ) ) {
 		$body = (string) wp_remote_retrieve_body( $resp );
-		if ( stripos( $body, '<script' ) !== false ) {
-			$robots_injection = 'robots.txt contains an injected <script> tag';
-		}
+		$robots_injection = cb_guard_robots_warning( $body );
 	}
 
 	$critical   = 0;
@@ -2289,7 +2448,8 @@ function cb_op_security_scan( $args = array() ) {
 		'scanned_files'    => $scanned,
 		'critical'         => $critical,
 		'suspicious'       => $suspicious,
-		'clean'            => ( 0 === $critical && 0 === $suspicious && ! $robots_injection ),
+		'clean'            => ( 0 === $critical && 0 === $suspicious && ! $robots_injection && $guard['manifest_ok'] && ! $guard['errors'] && $scanned <= $limit && ! is_wp_error( $resp ) && 200 === (int) wp_remote_retrieve_response_code( $resp ) ),
+		'guard' => array( 'manifest_ok' => $guard['manifest_ok'], 'errors' => $guard['errors'], 'last_run' => get_option( 'cb_guard_last_run', array() ), 'history' => get_option( 'cb_guard_history', array() ) ),
 		'robots_injection' => $robots_injection,
 		'findings'         => array_slice( $hits, 0, 100 ),
 		'scanned_at'       => gmdate( 'c' ),
@@ -2424,7 +2584,7 @@ function cb_tools() {
 
 	// ---- Site / system ----
 	$tools[] = array( 'name' => 'site_info', 'description' => 'WordPress version, PHP version, active theme, active plugins, WooCommerce status, language.', 'inputSchema' => array( 'type' => 'object', 'properties' => new stdClass() ), 'op' => 'cb_op_site_info', 'noargs' => true );
-	$tools[] = array( 'name' => 'security_scan', 'description' => 'Scan wp-content for malware/webshell signatures (EtherHiding campaign, obfuscated PHP/JS, known shells) and check robots.txt for injected <script>. Read-only; returns critical/suspicious counts and findings.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'max_files' => array( 'type' => 'integer', 'description' => 'Cap on files scanned (default 60000).' ) ) ), 'op' => 'cb_op_security_scan' );
+	$tools[] = array( 'name' => 'security_scan', 'description' => 'Scan wp-content, unexpected document-root/core executables and robots.txt for malware, SEO spam and Guard containment history. Read-only; the local Guard automatically quarantines high-confidence isolated executables on its own schedule.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'max_files' => array( 'type' => 'integer', 'description' => 'Cap on files scanned (default 60000).' ) ) ), 'op' => 'cb_op_security_scan' );
 	$tools[] = array( 'name' => 'db_query', 'description' => 'Run a read-only SELECT query. Use {prefix} for the table prefix, e.g. "SELECT * FROM {prefix}posts LIMIT 5".', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'sql' => array( 'type' => 'string' ) ), 'required' => array( 'sql' ) ), 'op' => 'cb_op_db_query' );
 
 	// ---- Install / delete plugins & themes ----
@@ -4413,7 +4573,7 @@ function cb_job_integrity( $job ) {
 	);
 	foreach ( (array) glob( $root . '/*.php' ) as $path ) {
 		$rel = basename( $path );
-		if ( ! isset( $sums[ $rel ] ) && 'wp-config.php' !== $rel ) {
+		if ( ! isset( $sums[ $rel ] ) && ! in_array( $rel, array( 'wp-config.php', 'wp-config-docker.php' ), true ) && @file_get_contents( $path ) !== cb_guard_stub() ) {
 			$unexpected[] = $rel;
 		}
 	}
@@ -4450,6 +4610,12 @@ function cb_job_scan( $job ) {
 			}
 		}
 		$state['list'] = $list;
+		$guard = cb_guard_findings();
+		$state['hits'] = array_merge( $state['hits'], $guard['findings'] );
+		$state['guard'] = array( 'manifest_ok' => $guard['manifest_ok'], 'errors' => $guard['errors'], 'last_run' => get_option( 'cb_guard_last_run', array() ), 'history' => get_option( 'cb_guard_history', array() ) );
+		$robots = wp_remote_get( home_url( '/robots.txt' ), array( 'timeout' => 8 ) );
+		if ( is_wp_error( $robots ) ) { $state['guard']['errors'][] = 'robots.txt: unreachable'; }
+		else { $warning = cb_guard_robots_warning( (string) wp_remote_retrieve_body( $robots ) ); if ( $warning ) { $state['hits'][] = array( 'file' => 'robots.txt', 'severity' => 'suspicious', 'signature' => $warning ); } }
 	}
 
 	$n = count( $state['list'] );
@@ -4474,7 +4640,7 @@ function cb_job_scan( $job ) {
 	}
 
 	return array( 'done' => true, 'message' => __( 'Scan complete', 'wp-claude-bridge' ),
-		'result' => array( 'hits' => $state['hits'], 'scanned' => $n ) );
+		'result' => array( 'hits' => $state['hits'], 'scanned' => $n, 'guard' => isset( $state['guard'] ) ? $state['guard'] : array() ) );
 }
 
 /** Conflict hunt: long by nature, and must never hold a visitor's request. */
