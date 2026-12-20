@@ -2,7 +2,6 @@ import { Outlet } from 'react-router-dom'
 import Brand from './Brand.jsx'
 import Icon from '../lib/icons.jsx'
 import { StatusPill } from '../components/index.js'
-import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 import Trans from '../components/Trans.jsx'
 import { t } from '../lib/i18n.js'
 
@@ -20,7 +19,7 @@ export default function AuthLayout() {
       <div className="dwp-hero-backdrop" aria-hidden="true"><i /><i /><i /></div>
       <div className="dwp-auth-main">
         <div className="dwp-auth-card gd-card--glass">
-          <div className="dwp-auth-brand" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><Brand /><LanguageSwitcher /></div>
+          <div className="dwp-auth-brand" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><Brand /></div>
           <Outlet />
         </div>
       </div>

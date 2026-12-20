@@ -2,7 +2,6 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import Icon from '../lib/icons.jsx'
 import { Button, IconButton } from '../components/index.js'
-import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 import PanelPageLoader from '../components/PanelPageLoader.jsx'
 import { useAuth } from '../lib/auth.jsx'
 import { t } from '../lib/i18n.js'
@@ -156,7 +155,6 @@ export default function PanelFrame({ nav, title, subtitle, brandSub, sidebarHead
             <div className="panel-topbar__divider" />
             <IconButton icon={theme === 'dark' ? 'sun' : 'moon'} label={t(theme === 'dark' ? 'shell.panel.lightMode' : 'shell.panel.darkMode')} onClick={toggleTheme} />
             <Link className="panel-tool-link" to="/app/notifications" aria-label={t('shell.account.nav.notifications')} title={t('shell.account.nav.notifications')}><Icon name="bell" size={21} /></Link>
-            <LanguageSwitcher />
             <Link to="/app/profile" className="panel-user" aria-label={t('shell.account.nav.profile')}><Icon name="user-round" size={19} /><span>{user?.name || '…'}</span></Link>
           </div>
         </header>

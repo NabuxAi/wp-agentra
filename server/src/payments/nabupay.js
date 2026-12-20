@@ -36,6 +36,7 @@ export async function createPayment({ amount, invoiceId, description, callback, 
     description, callback_url: callback, webhook_url: webhook.toString(),
     customer: { country: 'IR', locale },
     metadata: { digiwp_invoice_id: invoiceId },
+    ...(config.payments.nabupay.businessId ? { business_id: config.payments.nabupay.businessId } : {}),
   })
   let checkout
   try { checkout = new URL(data.checkout_url) } catch { throw unavailable('Invalid NabuPay checkout URL') }

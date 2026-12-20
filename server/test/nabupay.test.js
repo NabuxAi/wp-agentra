@@ -29,3 +29,14 @@ test('only verified matching invoice is paid; pending, changed amount or metadat
   status='paid';amount=9900001;await assert.rejects(verifyPayment(opts),/mismatch/);amount=9900000
   metadata={digiwp_invoice_id:'another'};await assert.rejects(verifyPayment(opts),/mismatch/)
 })
+test('a configured NabuPay business id rides along so its installment gateways are offered', async()=>{
+  calls=[]
+  await createPayment({amount:9900000,invoiceId:'inv_test',description:'Agency',callback:'https://wp.nabuxai.ir/api/billing/nabupay/callback'})
+  assert.equal(JSON.parse(calls[0].init.body).business_id,undefined)
+  config.payments.nabupay.businessId=22
+  try {
+    calls=[]
+    await createPayment({amount:9900000,invoiceId:'inv_test',description:'Agency',callback:'https://wp.nabuxai.ir/api/billing/nabupay/callback'})
+    assert.equal(JSON.parse(calls[0].init.body).business_id,22)
+  } finally { config.payments.nabupay.businessId=null }
+})

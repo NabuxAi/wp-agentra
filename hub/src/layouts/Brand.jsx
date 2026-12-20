@@ -11,9 +11,9 @@ export default function Brand({ to = '/', size = 'md', sub }) {
         <Icon name="shield-check" size={mark * 0.58} />
       </span>
       <span>
-        <span style={{ fontWeight: 800, fontSize: font, letterSpacing: '-.01em', display: 'block', lineHeight: 1.1 }}>
-          Digi<b style={{ color: 'var(--gd-primary)' }}>WP</b>
-          {size !== 'sm' && <span style={{ color: 'var(--gd-text-muted)', fontWeight: 700, fontSize: 13 }}> Ai Support</span>}
+        <span style={{ fontWeight: 800, fontSize: font, display: 'block', lineHeight: 1.1 }}>
+          دیجی‌<b style={{ color: 'var(--gd-primary)' }}>وردپرس</b>
+          {size !== 'sm' && <span style={{ color: 'var(--gd-text-muted)', fontWeight: 700, fontSize: 13 }}> پشتیبانی هوشمند</span>}
         </span>
         {sub && <span style={{ fontSize: 10.5, color: 'var(--gd-text-muted)', fontWeight: 600 }}>{sub}</span>}
       </span>
