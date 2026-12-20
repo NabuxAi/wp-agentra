@@ -5,14 +5,12 @@ import Icon from '../../lib/icons.jsx'
 import { Button, Input, Select, AlertCard, Dialog } from '../../components/index.js'
 import { account, setToken } from '../../lib/api.js'
 import Trans from '../../components/Trans.jsx'
-import { t, LANGS, getLang } from '../../lib/i18n.js'
-import { useI18n } from '../../lib/I18nProvider.jsx'
+import { t } from '../../lib/i18n.js'
 
 export default function Profile() {
   // The phrase the user types to confirm deletion (same pattern as the
   // backup-restore confirmation), in the active UI language.
   const DELETE_PHRASE = t('profile.delete.phrase')
-  const { setLang } = useI18n()
   const [data, setData] = useState(null)
   const [form, setForm] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -30,8 +28,9 @@ export default function Profile() {
         // بدون کلید «twoFactor»: از این موج، وضعیت ورود دومرحله‌ای فقط از
         // راه /auth/2fa/* در «امنیت حساب» تغییر می‌کند و یک ذخیرهٔ پروفایل
         // نباید بتواند پرچمی را جابه‌جا کند که secretی پشتش نیست.
-        // The language select starts on the language the panel is showing now.
-        setForm({ name: d.name || '', lang: getLang(), timezone: d.timezone || 'Asia/Tehran' })
+        // The panel is Persian-only; saving keeps the account on Persian so
+        // emails and alerts the server sends arrive in Persian too.
+        setForm({ name: d.name || '', lang: 'fa', timezone: d.timezone || 'Asia/Tehran' })
       })
       .catch((e) => {
         // A failed request must not leave the page hung on the empty header.
@@ -48,9 +47,6 @@ export default function Profile() {
       const next = await account.saveProfile(form)
       setData((d) => ({ ...d, ...next }))
       setSaved(t('profile.saved'))
-      // Apply the chosen language only after the save succeeded. setLang
-      // remounts the app in the new language (and persists it to the account).
-      if (form.lang !== getLang()) await setLang(form.lang)
     } catch (e) {
       setError(e?.message || t('profile.saveFailed'))
     } finally { setSaving(false) }
@@ -130,9 +126,6 @@ export default function Profile() {
           <div className="dwp-acc-form-grid">
             <Input label={t('profile.fields.name')} value={form.name} onChange={(e) => set('name')(e.target.value)} />
             <Input label={t('profile.fields.email')} value={data.email} leftIcon="mail" disabled readOnly />
-            <Select label={t('profile.fields.lang')} value={form.lang} onChange={(e) => set('lang')(e.target.value)}>
-              {LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
-            </Select>
             <Select label={t('profile.fields.timezone')} value={form.timezone} onChange={(e) => set('timezone')(e.target.value)}>
               <option value="Asia/Tehran">{t('profile.tz.tehran')}</option>
               <option value="Asia/Dubai">{t('profile.tz.dubai')}</option>

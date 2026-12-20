@@ -1,9 +1,9 @@
 {
-  "name": "DigiWP Ai Support — Smart WordPress Care",
-  "short_name": "DigiWP",
-  "description": "Security monitoring and automatic updates for WordPress sites",
-  "lang": "en",
-  "dir": "ltr",
+  "name": "پشتیبانی هوشمند وردپرس | دیجی‌وردپرس",
+  "short_name": "دیجی‌وردپرس",
+  "description": "مراقبت امنیتی و به‌روزرسانی خودکار سایت‌های وردپرسی",
+  "lang": "fa",
+  "dir": "rtl",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
@@ -11,8 +11,23 @@
   "background_color": "#0b1020",
   "theme_color": "#0b1020",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

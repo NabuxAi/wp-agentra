@@ -1,22 +1,12 @@
 // Auth context — session against YOUR server (never a managed site).
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { auth as authApi, setToken, getToken } from './api.js'
-import { getLang, hasStoredLang } from './i18n.js'
-import { useI18n } from './I18nProvider.jsx'
 
 const AuthCtx = createContext(null)
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [ready, setReady] = useState(false)
-  const { setLang } = useI18n()
-
-  // A browser that never picked a language follows the account's saved one
-  // (a returning Persian-speaking user on a new device); an explicit choice
-  // on this browser always wins.
-  const adoptLang = useCallback((u) => {
-    if (u?.lang && !hasStoredLang() && u.lang !== getLang()) setLang(u.lang)
-  }, [setLang])
 
   useEffect(() => {
     let alive = true
@@ -24,7 +14,7 @@ export function AuthProvider({ children }) {
       if (getToken()) {
         try {
           const u = await authApi.me()
-          if (alive) { setUser(u); adoptLang(u) }
+          if (alive) setUser(u)
         } catch {
           setToken('')
         }
@@ -32,7 +22,7 @@ export function AuthProvider({ children }) {
       if (alive) setReady(true)
     })()
     return () => { alive = false }
-  }, [adoptLang])
+  }, [])
 
   const login = useCallback(async (creds) => {
     const data = await authApi.login(creds)
@@ -45,9 +35,8 @@ export function AuthProvider({ children }) {
     const { token, user: u } = data
     setToken(token)
     setUser(u)
-    adoptLang(u)
     return u
-  }, [adoptLang])
+  }, [])
 
   const register = useCallback(async (body) => {
     const { token, user: u, invite } = await authApi.register(body)

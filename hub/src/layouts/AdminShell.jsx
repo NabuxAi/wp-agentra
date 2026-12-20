@@ -5,7 +5,6 @@ import Icon from '../lib/icons.jsx'
 import { IconButton, SidebarItem } from '../components/index.js'
 import { useAuth } from '../lib/auth.jsx'
 import { t } from '../lib/i18n.js'
-import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 
 const NAV = [
   { to: '/admin', end: true, icon: 'layout-dashboard', label: 'shell.admin.nav.dashboard' },
@@ -35,7 +34,6 @@ export default function AdminShell() {
         <header className="dwp-topbar">
           <IconButton className="dwp-burger" icon="menu" label={t('common.menu')} onClick={() => setOpen(true)} />
           <span className="dwp-spacer" />
-          <LanguageSwitcher />
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, paddingInlineStart: 10, borderInlineStart: '1px solid var(--gd-border)' }}>
             <span className="dwp-avatar">{user?.initials || '?'}</span>
             <span className="dwp-desktop-only">

@@ -1,95 +1,43 @@
 // ============================================================
-// Hub i18n — one small module, no dependency.
+// Hub i18n — Persian only, one small module, no dependency.
 //
-// Strings live in src/locales/<lang>/<namespace>.json. A key is
+// Strings live in src/locales/fa/<namespace>.json. A key is
 // "<namespace>.<path>" — `t('login.title')` reads `title` from
-// src/locales/<lang>/login.json. English is the default and the
-// fallback: it is bundled eagerly, every other language is loaded on
-// demand, and a key missing from the active language falls back to
-// English (then to the key itself, so a gap is visible, not blank).
+// src/locales/fa/login.json. The panel is Persian-only: the strings are
+// bundled with the app and applied before the first render, so the page
+// never paints in one language and then switches to another. A missing key
+// shows the key itself, so a gap is visible rather than blank.
 //
-// The active language is module state. Switching it remounts the app
-// (I18nProvider keys its subtree on the language), so plain `t()` calls
-// inside render are always current. Never call `t()` at module top level:
-// that runs once at import, in whatever language was active then.
+// Never call `t()` at module top level by habit: keep it inside render.
 // ============================================================
 
-export const LANGS = [
-  { code: 'en', name: 'English', dir: 'ltr', intl: 'en-US' },
-  { code: 'fa', name: 'فارسی', dir: 'rtl', intl: 'fa-IR' },
-  { code: 'ar', name: 'العربية', dir: 'rtl', intl: 'ar' },
-  { code: 'de', name: 'Deutsch', dir: 'ltr', intl: 'de-DE' },
-  { code: 'es', name: 'Español', dir: 'ltr', intl: 'es-ES' },
-  { code: 'fr', name: 'Français', dir: 'ltr', intl: 'fr-FR' },
-  { code: 'tr', name: 'Türkçe', dir: 'ltr', intl: 'tr-TR' },
-  { code: 'ru', name: 'Русский', dir: 'ltr', intl: 'ru-RU' },
-  { code: 'zh', name: '中文', dir: 'ltr', intl: 'zh-CN' },
-]
-export const DEFAULT_LANG = 'en'
-const STORAGE_KEY = 'digiwp.lang'
+export const LANGS = [{ code: 'fa', name: 'فارسی', dir: 'rtl', intl: 'fa-IR' }]
+export const DEFAULT_LANG = 'fa'
 
-const EN = import.meta.glob('../locales/en/*.json', { eager: true, import: 'default' })
-const LAZY = import.meta.glob(['../locales/*/*.json', '!../locales/en/*.json'], { import: 'default' })
+const FA = import.meta.glob('../locales/fa/*.json', { eager: true, import: 'default' })
 
 const nsOf = (path) => path.split('/').pop().replace(/\.json$/, '')
 const bundle = (entries) => Object.fromEntries(entries.map(([p, v]) => [nsOf(p), v]))
 
-const dicts = { en: bundle(Object.entries(EN)) }
-let current = DEFAULT_LANG
+const dicts = { fa: bundle(Object.entries(FA)) }
+const current = DEFAULT_LANG
 
-const langInfo = (code) => LANGS.find((l) => l.code === code) || LANGS[0]
+const langInfo = () => LANGS[0]
 export const getLang = () => current
-export const getDir = () => langInfo(current).dir
-export const getIntlLocale = () => langInfo(current).intl
+export const getDir = () => 'rtl'
+export const getIntlLocale = () => 'fa-IR'
 
-/** Has this browser ever chosen a language explicitly? */
-export const hasStoredLang = () => storedLang() !== null
-
-function storedLang() {
-  try {
-    const v = localStorage.getItem(STORAGE_KEY)
-    return LANGS.some((l) => l.code === v) ? v : null
-  } catch {
-    return null
-  }
-}
-
-/** Load a language's dictionaries (no-op for English or one already loaded). */
-async function load(code) {
-  if (dicts[code]) return
-  const prefix = `../locales/${code}/`
-  const entries = await Promise.all(
-    Object.entries(LAZY)
-      .filter(([p]) => p.startsWith(prefix))
-      .map(async ([p, fn]) => [p, await fn()])
-  )
-  dicts[code] = bundle(entries)
-}
-
-function apply(code) {
-  current = code
+function apply() {
   const el = document.documentElement
-  el.lang = code
-  el.dir = langInfo(code).dir
+  el.lang = 'fa'
+  el.dir = 'rtl'
 }
 
-/** Resolve the saved language (English when none) before the first render. */
+/** Apply Persian before the first render. Kept async for the existing caller. */
 export async function initI18n() {
-  const code = storedLang() || DEFAULT_LANG
-  try {
-    await load(code)
-    apply(code)
-  } catch {
-    apply(DEFAULT_LANG)
-  }
-}
-
-/** Switch language; resolves once its strings are loaded and applied. */
-export async function setLang(code) {
-  if (!LANGS.some((l) => l.code === code)) return
-  await load(code)
-  apply(code)
-  try { localStorage.setItem(STORAGE_KEY, code) } catch { /* private mode: session-only choice */ }
+  // An old browser choice (English) no longer applies: forget it.
+  try { localStorage.removeItem('digiwp.lang') } catch { /* private mode */ }
+  apply()
 }
 
 function lookup(code, key) {
@@ -117,11 +65,8 @@ function pluralKey(code, key, count) {
 export function t(key, vars) {
   const candidates = vars && vars.count != null ? [...pluralKey(current, key, vars.count), key] : [key]
   let value
-  for (const code of [current, DEFAULT_LANG]) {
-    for (const k of candidates) {
-      value = lookup(code, k)
-      if (value !== undefined) break
-    }
+  for (const k of candidates) {
+    value = lookup(current, k)
     if (value !== undefined) break
   }
   if (value === undefined) return key
@@ -133,8 +78,8 @@ export function t(key, vars) {
   })
 }
 
-/** True when `key` exists in the active language or English. */
-export const hasKey = (key) => lookup(current, key) !== undefined || lookup(DEFAULT_LANG, key) !== undefined
+/** True when `key` exists in the Persian strings. */
+export const hasKey = (key) => lookup(current, key) !== undefined
 
 // ---- Locale-aware formatting ------------------------------------
 // Persian renders Persian digits and the Solar Hijri calendar through
@@ -147,7 +92,6 @@ export const num = (v, opts) => (Number.isFinite(Number(v)) ? Number(v).toLocale
 /** Digits only (ids, codes, versions): localises digits without grouping. */
 export const digits = (v) => {
   const s = String(v ?? '')
-  if (current !== 'fa') return s
   return s.replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d])
 }
 export const pct = (v) => num(Number(v) / 100, { style: 'percent', maximumFractionDigits: 0 })

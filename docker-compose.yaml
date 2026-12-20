@@ -102,6 +102,7 @@ services:
       - NABUPAY_URL=${NABUPAY_URL:-https://pay.nabuxai.ir}
       - NABUPAY_APP_ID=${NABUPAY_APP_ID:-generic-client}
       - NABUPAY_SECRET=${NABUPAY_SECRET:-}
+      - NABUPAY_BUSINESS_ID=${NABUPAY_BUSINESS_ID:-}
       # Links inside emails (password reset, invitations, alerts).
       - PUBLIC_PANEL_URL=${PUBLIC_PANEL_URL:-${SERVICE_URL_HUB:-}}
     depends_on:

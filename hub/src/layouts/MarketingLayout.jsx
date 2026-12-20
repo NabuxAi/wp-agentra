@@ -2,7 +2,6 @@ import { Link, Outlet } from 'react-router-dom'
 import Brand from './Brand.jsx'
 import { Button } from '../components/index.js'
 import Icon from '../lib/icons.jsx'
-import LanguageSwitcher from '../components/LanguageSwitcher.jsx'
 import { t, date } from '../lib/i18n.js'
 
 // Copyright year: the year this bundle loaded, in the reader's calendar.
@@ -20,7 +19,6 @@ export default function MarketingLayout() {
             <a href="#authority">{t('layout.mkt.authority')}</a>
             <Link to="/pricing">{t('layout.mkt.pricing')}</Link>
           </nav>
-          <LanguageSwitcher />
           <span className="dwp-desktop-only" style={{ width: 1, height: 24, background: 'var(--gd-border)' }} />
           <Button as={Link} to="/login" variant="ghost" size="sm">{t('layout.mkt.login')}</Button>
           <Button as={Link} to="/register" variant="primary" size="sm">{t('layout.mkt.register')}</Button>

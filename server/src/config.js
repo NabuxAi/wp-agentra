@@ -162,6 +162,9 @@ export const config = {
       url: (process.env.NABUPAY_URL || 'https://pay.nabuxai.ir').replace(/\/+$/, ''),
       appId: (process.env.NABUPAY_APP_ID || 'generic-client').trim(),
       secret: (process.env.NABUPAY_SECRET || '').trim(),
+      // A NabuPay business with its own installment keys (Snapp Pay is
+      // business-only there). Empty: the platform's own gateways only.
+      businessId: /^\d+$/.test(process.env.NABUPAY_BUSINESS_ID || '') ? Number(process.env.NABUPAY_BUSINESS_ID) : null,
     },
   },
   // Language of operator-only text (Telegram digest). English unless set.
