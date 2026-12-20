@@ -78,6 +78,10 @@ export const invoices = {
     return one('SELECT * FROM invoices WHERE gateway = $1 AND gateway_ref = $2', [provider, String(ref)])
   },
 
+  async byId(id) {
+    return one('SELECT * FROM invoices WHERE id = $1', [String(id)])
+  },
+
   async forUser(id, userId) {
     return one('SELECT * FROM invoices WHERE id = $1 AND user_id = $2', [id, userId])
   },
@@ -152,8 +156,13 @@ export async function startCheckout(user, planId, months, callbackUrl) {
   const inv = await invoices.create(user.id, planId, months)
   try {
     if (inv.gateway === 'nabupay') {
+      // NabuPay hands this address to the bank as its return URL, and the
+      // bank comes back with its own fields only: our invoice id in the URL
+      // is how the return finds the invoice it belongs to.
+      const back = new URL(callbackUrl)
+      back.searchParams.set('invoice', inv.id)
       const checkout = await nabupay.createPayment({ amount: Number(inv.amount), invoiceId: inv.id,
-        description: `DigiWP ${inv.plan} x ${inv.months}`, callback: callbackUrl })
+        description: `DigiWP ${inv.plan} x ${inv.months}`, callback: back.toString() })
       return { invoice: await invoices.attachRef(inv.id, checkout.ref), payUrl: checkout.payUrl }
     }
     const transid = await gateway.createPayment({
@@ -180,11 +189,11 @@ export async function startCheckout(user, planId, months, callbackUrl) {
  * return trip: a "not paid" answer then fails the invoice. A manual re-check
  * while the customer may still be on the bank page leaves it pending.
  */
-export async function verifyAndSettle(inv, { final = false, bankRef = null, cardMask = null } = {}) {
+export async function verifyAndSettle(inv, { final = false, bankRef = null, cardMask = null, returnFields = null } = {}) {
   if (inv.status === 'paid') return { invoice: inv, activated: false }
   if (!inv.gateway_ref) return { invoice: inv, activated: false }
   if (inv.gateway === 'nabupay') {
-    const result = await nabupay.verifyPayment({ ref: inv.gateway_ref, amount: Number(inv.amount), invoiceId: inv.id })
+    const result = await nabupay.verifyPayment({ ref: inv.gateway_ref, amount: Number(inv.amount), invoiceId: inv.id, returnFields })
     if (result.paid) return invoices.settle(inv.id, { bankRef: result.bankRef })
     if (result.final) return { invoice: await invoices.fail(inv.id, 'nabupay_'+result.code) || inv, activated: false }
     return { invoice: inv, activated: false }
