@@ -43,12 +43,22 @@ router.all(callbackPath, express.urlencoded({ extended: false, limit: '16kb' }),
 // Browser and webhook are merely a hint; only our saved invoice and a fresh
 // verification from NabuPay can activate any subscription.
 async function nabuReturn(req, res, webhook = false) {
-  const ref = req.body?.invoice_number || req.body?.data?.invoice_number || req.body?.invoice?.number || req.query?.invoice_number
-  if (typeof ref !== 'string' || !/^INV-IR-[A-Z0-9]{16}$/.test(ref)) return webhook ? res.sendStatus(400) : res.redirect(303, panelBilling({ payment: 'unknown' }))
-  const inv = await invoices.byRef(ref, 'nabupay').catch(() => null)
-  if (!inv) return webhook ? res.sendStatus(404) : res.redirect(303, panelBilling({ payment: 'unknown' }))
+  let inv = null
+  if (webhook) {
+    const ref = req.body?.invoice_number || req.body?.data?.invoice_number || req.body?.invoice?.number
+    if (typeof ref !== 'string' || !/^INV-IR-[A-Z0-9]{16}$/.test(ref)) return res.sendStatus(400)
+    inv = await invoices.byRef(ref, 'nabupay').catch(() => null)
+    if (!inv) return res.sendStatus(404)
+  } else {
+    // The bank returns the payer here with its own fields; our invoice id rides
+    // in the URL we gave NabuPay. Only NabuPay's answer, after it has asked the
+    // bank, can settle it.
+    const id = typeof req.query?.invoice === 'string' ? req.query.invoice : ''
+    inv = /^inv_[\w-]{1,64}$/.test(id) ? await invoices.byId(id).catch(() => null) : null
+    if (!inv || inv.gateway !== 'nabupay') return res.redirect(303, panelBilling({ payment: 'unknown' }))
+  }
   try {
-    await verifyAndSettle(inv)
+    await verifyAndSettle(inv, webhook ? {} : { returnFields: { ...(req.body || {}), ...req.query } })
     if (webhook) return res.json({ ok: true })
   } catch {
     if (webhook) return res.sendStatus(503)
