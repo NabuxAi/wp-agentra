@@ -63,6 +63,7 @@ export default function SiteShell() {
     // Deliberately not near the top: this is the destructive one.
     { to: `${base}/rescue`, icon: 'shield-alert', label: t('shell.site.nav.rescue') },
     { to: `${base}/assistant`, icon: 'sparkles', label: t('shell.site.nav.assistant') },
+    { to: `${base}/tools`, icon: 'settings', label: t('shell.site.nav.tools') },
     { to: `${base}/hosting`, icon: 'server', label: t('shell.site.nav.hosting') },
     { to: `${base}/settings`, icon: 'settings', label: t('shell.site.nav.settings') },
   ]

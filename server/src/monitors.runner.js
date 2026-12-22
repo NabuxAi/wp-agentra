@@ -20,6 +20,7 @@ import { all } from './db.js'
 import * as monitorsStore from './monitors.store.js'
 import { config } from './config.js'
 import { t } from './i18n.js'
+import * as flaresolverr from './flaresolverr.js'
 
 /** One answer within ten seconds, or the check has failed — a hung site is down. */
 const TIMEOUT_MS = 10_000
@@ -59,31 +60,36 @@ export async function checkMonitor(monitor) {
   try {
     const res = await fetch(url, {
       redirect: 'follow',
-      headers: { 'User-Agent': 'DigiWP-Monitor/1.0' },
+      headers: { 'User-Agent': 'DigiWP-Monitor/1.0', ...flaresolverr.getClearanceHeaders(url) },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    const ms = Date.now() - started
+    let ms = Date.now() - started
+    // A Cloudflare challenge page says nothing about the site behind it.
+    const solved = await flaresolverr.solveChallenge(url, res, TIMEOUT_MS)
+    if (solved) ms = Date.now() - started
+    const status = solved ? solved.status : res.status
     let containsOk = true
     let containsError = null
     if (expectContains) {
       // Bounded by the timeout above, and refused up front for a declared
       // body bigger than we are willing to download just to substring-match.
-      const len = Number(res.headers.get('content-length') || 0)
+      const len = solved ? 0 : Number(res.headers.get('content-length') || 0)
       if (len > 2 * 1024 * 1024) {
         containsOk = false
         containsError = t('en', 'monitorRunner.errors.bodyTooLarge')
       } else {
-        const text = await res.text()
+        const text = solved ? solved.body : await res.text()
         containsOk = text.includes(expectContains)
         if (!containsOk) containsError = t('en', 'monitorRunner.errors.phraseMissing')
       }
-    } else {
+    }
+    if (solved || !expectContains) {
       // Nobody reads the body: release it instead of holding the connection.
       try { await res.body?.cancel() } catch { /* already consumed or null */ }
     }
     outcome = {
-      ok: res.status === expectStatus && containsOk,
-      status: res.status,
+      ok: status === expectStatus && containsOk,
+      status,
       ms,
       ...(containsError ? { error: containsError } : {}),
     }

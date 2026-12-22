@@ -136,7 +136,8 @@ Support**. Keep these roles explicit instead of mixing the names casually.
   layout stay in `panel.css`/`digiwp.css`. Spec:
   `hub/docs/liquid-glass-design-system.md`. Keep its accessibility gates
   (no-blur support, reduced transparency, more contrast, reduced motion).
-- `hub/nginx.conf` — same-origin API proxy and static caching policy.
+- `hub/nginx.conf` — same-origin API proxy and static caching policy. The 16 MB
+  body limit matches `MAX_THEME_UPLOAD` in `server/src/theme-archives.js`.
 - `scripts/build-digiwp-ai-bridge.sh` — branded self-hosted runtime artifact;
   deliberately excludes repository development playbooks.
 - `scripts/build-wporg-bridge.sh` — WordPress.org artifact with updater and
@@ -444,6 +445,17 @@ for UI convenience.
   backup targets) with file:line references. Honest boundary: no legal
   review has happened yet — the banners say exactly that — and no support
   address or channel is invented anywhere in the pages.
+- Optional Cloudflare challenge solver (`server/src/flaresolverr.js`,
+  `FLARESOLVERR_URL`, `FLARESOLVERR_TIMEOUT_MS`; unset = off): when a paired
+  site's Cloudflare answers this server with a challenge page, FlareSolverr
+  obtains a clearance cookie and the request is sent again. Used by discovery
+  (`site-address.js`), signed connector calls (`signedFetch` in
+  `connector.js`), monitors and probes. Rules that must hold: a signed request
+  never passes through the solver (it takes no headers); the retry is signed
+  anew; a mutation is repeated only on `cf-mitigated: challenge`, never on page
+  text; only the direct road, because the cookie is bound to this server's IP
+  and the peer relay drops cookies; every target is checked with
+  `publicAddress()` first. `GET /v1/flaresolverr/status` is for admins.
 - Plugin manifest/update channel and two release variants.
 - Multi-language surface — hub, server, and plugin (2026-10-04 i18n wave):
   the hub speaks through `hub/src/lib/i18n.js` + `I18nProvider` + `Trans`
@@ -1594,7 +1606,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.15.1** (plugin 3.9.9 `request_upload` classified in `authority.js`, 2026-12-06), shared by `hub/package.json` and
+- Current platform version: **0.16.0** (theme ZIP upload and site tools page, 2026-12-22), shared by `hub/package.json` and
 
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a

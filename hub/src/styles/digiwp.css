@@ -21,6 +21,37 @@
   font-stretch: 62.5% 150%;
   font-display: swap;
 }
+
+/* Vazirmatn, the panel's text face (--gd-font-sans). Served from here so it also
+   loads when the server is cut off from the international internet. */
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-Regular.woff2') format('woff2');
+  font-weight: 300 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-Bold.woff2') format('woff2');
+  font-weight: 700 800;
+  font-style: normal;
+  font-display: swap;
+}
 /* ============================================================
    Color system (NabuxUi values)
    ------------------------------------------------------------
@@ -1075,4 +1106,3 @@ code, kbd, samp { font-family: var(--gd-font-mono); font-size: 0.9em; }
 @media (prefers-reduced-motion: reduce) {
   .gd-skeleton { animation-duration: 4s; }   /* the global guard below forces ~0ms; documented intent */
 }
-@font-face{font-family:Vazirmatn;src:url('/fonts/Vazirmatn.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}@font-face{font-family:Lalezar;src:url('/fonts/Lalezar-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}

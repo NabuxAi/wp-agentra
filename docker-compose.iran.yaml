@@ -69,6 +69,9 @@ services:
       SMS_TEXT_FIELD: ${SMS_TEXT_FIELD:-text}
       SMS_FROM_FIELD: ${SMS_FROM_FIELD:-from}
       NAJVA_API_KEY: ${NAJVA_API_KEY:-}
+      # حل چالش کلودفلر برای سایت‌های متصل (اختیاری؛ خالی یعنی خاموش)
+      FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
+      FLARESOLVERR_TIMEOUT_MS: ${FLARESOLVERR_TIMEOUT_MS:-60000}
       # ایمیل تراکنشی (سرور SMTP داخلی)
       EMAIL_SERVER: ${EMAIL_SERVER:-}
       EMAIL_FROM: ${EMAIL_FROM:-alerts@nabuxai.ir}
