@@ -82,7 +82,7 @@ export default function Captcha({ value, onChange, onReady, refreshKey = 0, erro
           style={{
             flex: 1, minWidth: 70, padding: '9px 12px', fontSize: 14,
             borderRadius: 'var(--gd-radius-md)', border: '1px solid var(--gd-border)',
-            background: 'var(--gd-bg-surface)', fontFamily: 'inherit',
+            background: 'var(--gd-bg-surface)', color: 'var(--gd-text)', fontFamily: 'inherit', caretColor: 'var(--gd-text)',
           }}
         />
         <button type="button" onClick={load} title={t('components.captcha.refresh')} style={iconBtn} aria-label={t('components.captcha.refresh')}>
