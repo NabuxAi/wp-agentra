@@ -12,10 +12,13 @@ const ROLE_CFG = {
   viewer: { badge: { variant: 'neutral', icon: 'eye' }, avatar: 'var(--gd-green-600)' },
 }
 
-const roleOptions = () => [
+const roleOptions = (withOwner = false) => [
+  // «مالک (شریک)» همهٔ اختیارات مالک را دارد؛ فقط مالک اصلی سایت می‌تواند
+  // آن را بدهد یا بگیرد (server/src/store.js، requirePrimaryOwner).
+  ...(withOwner ? [{ value: 'owner', label: t('team.roles.owner') }] : []),
   // «مدیر» از نسخهٔ 0.7.0 واقعاً می‌نویسد (loadManagerSite در
   // server/src/routes/sites.js)؛ «فقط مشاهده» فقط می‌خواند. تیم، سطح اختیار
-  // هوش مصنوعی و دانلود کامل پایگاه داده همچنان فقط با مالک است.
+  // هوش مصنوعی و دانلود کامل پایگاه داده همچنان فقط با مالک‌هاست.
   { value: 'admin', label: t('team.roles.admin') },
   { value: 'viewer', label: t('team.roles.viewer') },
 ]
@@ -66,6 +69,8 @@ export default function Team() {
   const [sitesError, setSitesError] = useState(null)
   const [selectedSiteId, setSelectedSiteId] = useState(searchParams.get('site') || '')
   const [team, setTeam] = useState(null)
+  // Older servers send no `viewer`: no owner option, exactly as before.
+  const canManageOwners = team?.viewer?.canManageOwners === true
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [inviteEmail, setInviteEmail] = useState('')
@@ -367,6 +372,8 @@ export default function Team() {
             {team.members.map((m) => {
               const cfg = ROLE_CFG[m.role] || ROLE_CFG.viewer
               const eff = effectiveOf(m)
+              // A co-owner row is the primary owner's to change or remove.
+              const ownerLocked = m.role === 'owner' && !canManageOwners
               return (
                 <div key={m.id} style={{ display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '13px 20px', borderBottom: '1px solid var(--gd-border-subtle)', fontSize: 13.5 }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
@@ -380,8 +387,8 @@ export default function Team() {
                     <Select
                       value={m.role}
                       onChange={(e) => updateRole(m.id, e.target.value)}
-                      disabled={actionBusy[`role:${m.id}`]}
-                      options={roleOptions()}
+                      disabled={actionBusy[`role:${m.id}`] || ownerLocked}
+                      options={roleOptions(canManageOwners || m.role === 'owner')}
                     />
                     {/* نقش ذخیره‌شده و دسترسی مؤثر دو چیزند؛ هر دو صادقانه
                         نشان داده می‌شوند تا برچسب «مدیر» کاری را وعده ندهد که
@@ -399,7 +406,7 @@ export default function Team() {
                       icon="trash-2"
                       label={t('team.removeMember')}
                       size="sm"
-                      disabled={actionBusy[`remove:${m.id}`]}
+                      disabled={actionBusy[`remove:${m.id}`] || ownerLocked}
                       onClick={() => remove(m.id)}
                     />
                   </span>
@@ -493,7 +500,7 @@ export default function Team() {
                   label={t('team.invite.role')}
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
-                  options={roleOptions()}
+                  options={roleOptions(canManageOwners)}
                 />
                 <Button type="submit" variant="primary" loading={inviteBusy} leftIcon="send">{t('team.invite.submit')}</Button>
               </div>

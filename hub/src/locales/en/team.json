@@ -2,6 +2,7 @@
   "title": "Team members",
   "subtitle": "People and their access to your sites",
   "roles": {
+    "owner": "Owner (partner) — every owner right: the team, the AI authority level, MCP tokens and full database downloads",
     "admin": "Admin — manages the site: updates, scans, backups, restores, monitors, the assistant (not the team or the AI authority level)",
     "viewer": "View only — reports and status"
   },
