@@ -189,6 +189,7 @@ export async function generateDesign(site,userId,input,{modelRequest=fetch,callT
     verified=true
     if(checked.warning)warning+=' '+clean(checked.warning,300)
   }
+  if(builder==='ux_builder')warning+=' Flatsome UX Builder shortcode mode is experimental and needs editor verification.'
   if(builder==='wpbakery')warning+=' WPBakery shortcode mode is experimental and needs editor verification.'
   for(const [k,v] of plans) if(v.expires<Date.now()) plans.delete(k)
   if(plans.size>=100) plans.delete(plans.keys().next().value)
