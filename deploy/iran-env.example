@@ -1,0 +1,56 @@
+# ==============================================================================
+# پیکربندی نسخهٔ سرور ایران (docker-compose.iran.yaml)
+# cp deploy/iran-env.example .env
+#
+# چهار مقدار بخش ۲ اجباری‌اند و بدون آن‌ها compose بالا نمی‌آید.
+# deploy/setup-iran.sh اگر خالی باشند برای هرکدام مقدار تصادفی می‌سازد.
+# این مخزن عمومی است؛ مقدار واقعی را فقط در .env روی سرور بنویسید.
+# ==============================================================================
+
+# ۱. دامنهٔ پنل
+DOMAIN=wp.nabuxai.ir
+
+# ۲. رمزها (openssl rand -hex 24)
+AUTH_SECRET=
+POSTGRES_PASSWORD=
+DEMO_DB_PASSWORD=
+DEMO_DB_ROOT_PASSWORD=
+
+# ۳. ارتباط با سرور خارج از ایران؛ PEER_RELAY_SECRET روی هر دو سرور یکی است
+PEER_RELAY_URL=
+PEER_RELAY_SECRET=
+
+# ۴. دروازهٔ مدل هوش مصنوعی سازگار با OpenAI در داخل کشور
+ASSISTANT_URL=https://gate.nabuxai.ir/v1
+ASSISTANT_API_KEY=
+ASSISTANT_MODEL=nabu-smart
+
+# ۵. پرداخت آنلاین؛ خالی یعنی پرداخت غیرفعال
+NABUPAY_SECRET=
+NABUPAY_BUSINESS_ID=
+AQAYEPARDAKHT_PIN=
+
+# ۶. پیامک هشدار به مالک سایت (کاوه‌نگار، فراز اس‌ام‌اس و ...)
+# نمونهٔ کاوه‌نگار: https://api.kavenegar.com/v1/YOUR_KEY/sms/send.json
+SMS_URL=
+SMS_API_KEY=
+SMS_AUTH_HEADER=
+SMS_TO_FIELD=receptor
+SMS_TEXT_FIELD=message
+SMS_FROM_FIELD=sender
+
+# ۷. پوش وب نجوا
+NAJVA_API_KEY=
+
+# ۸. ایمیل: smtp://user:password@smtp.your-server.ir:587
+EMAIL_SERVER=
+EMAIL_FROM=alerts@nabuxai.ir
+
+# ۹. دادهٔ نمونه؛ در محیط واقعی همیشه ۰
+SEED_DEMO=0
+
+# ۱۰. حل چالش کلودفلر با FlareSolverr (اختیاری)
+# باید با همان IP این سرور به اینترنت برسد و فقط در شبکهٔ داخلی باشد.
+# نمونه: http://flaresolverr:8191
+FLARESOLVERR_URL=
+FLARESOLVERR_TIMEOUT_MS=60000

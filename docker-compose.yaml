@@ -70,6 +70,9 @@ services:
       # are live at startup so this is a choice rather than a surprise.
       - FCM_SERVER_KEY=${FCM_SERVER_KEY:-}
       - NAJVA_API_KEY=${NAJVA_API_KEY:-}
+      # Optional Cloudflare challenge solver (FlareSolverr). Empty = off.
+      - FLARESOLVERR_URL=${FLARESOLVERR_URL:-}
+      - FLARESOLVERR_TIMEOUT_MS=${FLARESOLVERR_TIMEOUT_MS:-60000}
       # Iranian SMS gateways all differ, so the field names are configuration
       # rather than code. SMS_URL and SMS_API_KEY are the minimum.
       - SMS_URL=${SMS_URL:-}

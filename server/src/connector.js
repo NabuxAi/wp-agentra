@@ -17,6 +17,7 @@ import crypto from 'node:crypto'
 import { normalizeSiteAddress, restAddresses } from './site-address.js'
 import { connectorFetch } from './peer-relay.js'
 import { config } from './config.js'
+import * as flaresolverr from './flaresolverr.js'
 
 export function regionalRoute(site, region = config.serverRegion) {
   const h = site?.hosting || {}
@@ -102,16 +103,45 @@ function selected(site) {
   return entry?.expires > Date.now() ? entry.index : null
 }
 
+const timeLimit = (ms) => ({ ms, signal: AbortSignal.timeout(ms), solved: false })
+
+/**
+ * connectorFetch, plus one retry when Cloudflare answered instead of the site.
+ *
+ * Only with FLARESOLVERR_URL set, and only on the direct road: the clearance
+ * cookie is bound to this server's address, and the peer does not carry it.
+ * The retry is signed again, because the plugin accepts a nonce once. A
+ * mutation is repeated only on Cloudflare's own challenge header; page text is
+ * no proof that the first request never reached WordPress.
+ */
+async function signedFetch(url, { sign, limit, headers = {}, ...init }, options) {
+  const send = () => connectorFetch(url, {
+    ...init, redirect: 'manual', signal: limit.signal,
+    headers: { ...headers, ...flaresolverr.getClearanceHeaders(url), ...sign() },
+  }, options)
+  const res = await send()
+  if (!flaresolverr.isConfigured() || limit.solved || res.headers.get('x-digiwp-route') === 'peer') return res
+  const challenged = options.singleAttempt ? flaresolverr.isMitigated(res.headers) : await flaresolverr.isChallengeResponse(res)
+  if (!challenged) return res
+  limit.solved = true
+  await flaresolverr.solve({ url, maxTimeout: 25000 }).catch(() => {})
+  // Without clearance a retry meets the same page: report what came back.
+  if (!flaresolverr.getClearance(url)) return res
+  await res.body?.cancel().catch(() => {})
+  limit.signal = AbortSignal.timeout(limit.ms)
+  return send()
+}
+
 /** Negotiate with read-only signed GETs, independently of the admin/login URL. */
 export async function ping(site) {
-  const signal = AbortSignal.timeout(15000)
+  const limit = timeLimit(15000)
   const addresses = restAddresses(site.url, '/claude-bridge/v1/connector/ping')
   let lastStatus = 502
   let forbidden = false
-  const get = (url, headers) => connectorFetch(url, { redirect: 'manual', headers: { ...headers, 'Cache-Control': 'no-cache' }, signal }, { idempotent: true, route: regionalRoute(site) })
+  const get = (url, sign) => signedFetch(url, { sign: () => sign(site.secret, site.siteKey, ''), limit, headers: { 'Cache-Control': 'no-cache' } }, { idempotent: true, route: regionalRoute(site) })
   const valid = (res, data) => res.ok && data?.ok === true && typeof data.version === 'string'
   for (const [index, url] of addresses.entries()) {
-    const res = await get(url, signHeaders(site.secret, site.siteKey, ''))
+    const res = await get(url, signHeaders)
     lastStatus = res.status
     if (res.status === 403) forbidden = true
     const data = await res.json().catch(() => null)
@@ -132,7 +162,7 @@ export async function ping(site) {
     if (named) throw named
     if (res.status === 401) {
       // A plugin build from before nonce support rejects the current scheme.
-      const old = await get(url, legacySignHeaders(site.secret, site.siteKey, ''))
+      const old = await get(url, legacySignHeaders)
       const oldData = await old.json().catch(() => null)
       if (valid(old, oldData)) {
         remember(site, index, true)
@@ -196,12 +226,11 @@ export async function callTool(site, name, args = {}) {
     params: { name, arguments: args },
   })
   const url = await mcpAddress(site)
-  const res = await connectorFetch(url, {
-    method: 'POST', redirect: 'manual',
-
-    headers: { 'Content-Type': 'application/json', ...siteHeaders(site, rawBody) },
-    body: rawBody,
-    signal: AbortSignal.timeout(30000),
+  const res = await signedFetch(url, {
+    method: 'POST', body: rawBody,
+    headers: { 'Content-Type': 'application/json' },
+    sign: () => siteHeaders(site, rawBody),
+    limit: timeLimit(30000),
   }, { idempotent: classify(name, args) === 'read', singleAttempt: classify(name, args) !== 'read', route: regionalRoute(site) })
   // Read as text first. A site that answers with a PHP fatal, an HTML error
   // page or an empty body is exactly the case worth diagnosing, and parsing
@@ -260,11 +289,11 @@ export async function syncRegionalCallback(site, callbackUrl) {
 export async function listTools(site) {
   const rawBody = JSON.stringify({ jsonrpc: '2.0', id: cryptoRandomId(), method: 'tools/list', params: {} })
   const url = await mcpAddress(site)
-  const res = await connectorFetch(url, {
-    method: 'POST', redirect: 'manual',
-    headers: { 'Content-Type': 'application/json', ...siteHeaders(site, rawBody) },
-    body: rawBody,
-    signal: AbortSignal.timeout(30000),
+  const res = await signedFetch(url, {
+    method: 'POST', body: rawBody,
+    headers: { 'Content-Type': 'application/json' },
+    sign: () => siteHeaders(site, rawBody),
+    limit: timeLimit(30000),
   }, { idempotent: true, route: regionalRoute(site) })
   const raw = await res.text().catch(() => '')
   let data = null

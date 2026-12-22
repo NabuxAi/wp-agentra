@@ -1,6 +1,15 @@
 # WP Agentra — progress
 
-Last updated 2026-11-30 (0.15.0). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+Last updated 2026-12-22 (0.15.3). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+
+## Platform 0.15.3 - bundled font, optional challenge solver, Iran deploy files
+
+- `hub/public/fonts` now holds the Vazirmatn files that the stylesheet asks for.
+- `FLARESOLVERR_URL` turns on a FlareSolverr fallback for paired sites whose
+  Cloudflare challenges this server. Off by default and tested against fakes
+  only; no real FlareSolverr or challenged site has been tried.
+- `deploy/setup-iran.sh`, `deploy/iran-env.example` and
+  `docs/IRAN_DEPLOYMENT.md` describe the Iran deployment.
 
 ## Platform 0.15.0 - temporary post draft permission
 

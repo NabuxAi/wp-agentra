@@ -5,6 +5,7 @@ import https from 'node:https'
 import { Readable } from 'node:stream'
 import { parse } from 'tldts'
 import { httpError } from './i18n.js'
+import * as flaresolverr from './flaresolverr.js'
 
 // Keep the installation path. Pasting a dashboard or REST address should not
 // turn /shop/wp-admin into /shop/wp-admin/wp-json, or discard /shop entirely.
@@ -69,12 +70,13 @@ export function publicFetch(address, { signal, headers, method = 'GET', body = n
   })
 }
 
-async function getJson(address, { fetchImpl, resolve, signal, onStatus }) {
+async function getJson(address, { fetchImpl, resolve, limit, onStatus }) {
   let url = new URL(address)
   for (let redirects = 0; redirects <= 3; redirects++) {
+    const { signal } = limit
     const addresses = await publicAddress(url, resolve, signal)
     signal.throwIfAborted()
-    const res = await fetchImpl(url.href, { redirect: 'manual', signal, headers: { Accept: 'application/json' } }, addresses)
+    const res = await fetchImpl(url.href, { redirect: 'manual', signal, headers: { Accept: 'application/json', ...flaresolverr.getClearanceHeaders(url.href) } }, addresses)
     onStatus?.(res.status)
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const location = res.headers.get('location')
@@ -83,7 +85,19 @@ async function getJson(address, { fetchImpl, resolve, signal, onStatus }) {
       url = new URL(location, url)
       continue
     }
-    if (!res.ok || !res.headers.get('content-type')?.includes('json')) { await res.body?.cancel(); return null }
+    if (!res.ok || !res.headers.get('content-type')?.includes('json')) {
+      const solved = limit.solved ? null : await flaresolverr.solveChallenge(url.href, res, DISCOVERY_MS)
+      await res.body?.cancel()
+      if (!solved) return null
+      // One solve per discovery: the other address forms go on with its clearance.
+      limit.solved = true
+      limit.signal = AbortSignal.timeout(DISCOVERY_MS)
+      const data = solved.ok ? flaresolverr.extractJsonFromSolutionResponse(solved.body) : null
+      if (!data) return null
+      const finalUrl = new URL(solved.url)
+      await publicAddress(finalUrl, resolve, limit.signal)
+      return { data, url: finalUrl }
+    }
     // REST indexes can be large, but neither memory nor the request is unbounded.
     const reader = res.body.getReader()
     const chunks = []
@@ -113,22 +127,25 @@ export function restAddresses(siteUrl, route = '/') {
   ]
 }
 
+const DISCOVERY_MS = 12000
+
 export async function discoverWordPress(input, { fetchImpl = publicFetch, resolve = lookup } = {}) {
   const siteUrl = normalizeSiteAddress(input)
-  const signal = AbortSignal.timeout(12000)
+  // Solving a challenge outlasts the request itself, so it starts a new limit.
+  const limit = { signal: AbortSignal.timeout(DISCOVERY_MS), solved: false }
   let forbidden = false
   for (const address of restAddresses(siteUrl)) {
     try {
       const url = new URL(address)
       url.searchParams.set('_fields', 'namespaces')
-      const result = await getJson(url.href, { fetchImpl, resolve, signal, onStatus: (status) => { if (status === 403) forbidden = true } })
+      const result = await getJson(url.href, { fetchImpl, resolve, limit, onStatus: (status) => { if (status === 403) forbidden = true } })
       if (!result || !Array.isArray(result.data?.namespaces) || !result.data.namespaces.includes('wp/v2')) continue
       const resolved = normalizeSiteAddress(result.url.href)
       return { siteUrl: resolved, ...siteLocation(resolved), connectorDetected: result.data.namespaces.includes('claude-bridge/v1') }
     } catch (e) {
       if (['sites.publicAddressRequired', 'sites.invalidAddress'].includes(e.i18n?.key)) throw e
-      if (signal.aborted) break
+      if (limit.signal.aborted) break
     }
   }
-  throw httpError(422, signal.aborted ? 'sites.discoveryTimeout' : forbidden ? 'sites.wordpressForbidden' : 'sites.wordpressNotFound')
+  throw httpError(422, limit.signal.aborted ? 'sites.discoveryTimeout' : forbidden ? 'sites.wordpressForbidden' : 'sites.wordpressNotFound')
 }

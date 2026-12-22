@@ -13,6 +13,7 @@
 // ============================================================
 import tls from 'node:tls'
 import { t, DEFAULT_LOCALE } from './i18n.js'
+import * as flaresolverr from './flaresolverr.js'
 
 /**
  * Fetch a URL and time it.
@@ -26,10 +27,12 @@ async function timedGet(url, timeoutMs = 12000) {
   try {
     const res = await fetch(url, {
       redirect: 'follow',
-      headers: { 'User-Agent': 'DigiWP-Monitor/1.0' },
+      headers: { 'User-Agent': 'DigiWP-Monitor/1.0', ...flaresolverr.getClearanceHeaders(url) },
       signal: AbortSignal.timeout(timeoutMs),
     })
-    return { ok: res.ok, status: res.status, ms: Date.now() - started, url: res.url }
+    const solved = await flaresolverr.solveChallenge(url, res, timeoutMs)
+    const answer = solved || res
+    return { ok: answer.ok, status: answer.status, ms: Date.now() - started, url: answer.url }
   } catch (e) {
     return { ok: false, status: null, ms: Date.now() - started, error: e.message }
   }
