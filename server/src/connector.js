@@ -230,7 +230,8 @@ export async function callTool(site, name, args = {}) {
     method: 'POST', body: rawBody,
     headers: { 'Content-Type': 'application/json' },
     sign: () => siteHeaders(site, rawBody),
-    limit: timeLimit(30000),
+    // The site downloads and unpacks the package inside this call.
+    limit: timeLimit(name === 'install_theme' ? 45000 : 30000),
   }, { idempotent: classify(name, args) === 'read', singleAttempt: classify(name, args) !== 'read', route: regionalRoute(site) })
   // Read as text first. A site that answers with a PHP fatal, an HTML error
   // page or an empty body is exactly the case worth diagnosing, and parsing

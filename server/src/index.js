@@ -16,6 +16,7 @@ import authRouter from './routes/auth.js'
 import accountRouter from './routes/account.js'
 import cookbookRouter from './routes/cookbook.js'
 import sitesRouter from './routes/sites.js'
+import { downloadThemePackage } from './theme-archives.js'
 import connectorRouter from './routes/connector.js'
 import offsiteBackupsRouter from './routes/offsite-backups.js'
 import monitorsRouter from './routes/monitors.js'
@@ -99,6 +100,8 @@ export function createApp() {
   app.use(i18nMiddleware)
 
   app.get('/health', (_req, res) => res.json({ ok: true, service: 'digiwp-server', live: config.live }))
+  // Public: WordPress fetches an uploaded theme once, by its single-use ticket.
+  app.get('/v1/theme-packages/:ticket.zip', downloadThemePackage)
 
   // Public: hub auth + the plugin's signed register receiver.
   app.use('/v1', authRouter)

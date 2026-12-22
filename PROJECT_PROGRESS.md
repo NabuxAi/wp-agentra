@@ -1,6 +1,16 @@
 # WP Agentra — progress
 
-Last updated 2026-12-22 (0.15.3). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+Last updated 2026-12-22 (0.16.0). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+
+## Platform 0.16.0 - theme ZIP upload and site tools page
+
+- `/site/:id/tools` lists installed themes, previews and activates them, and
+  runs any connected tool under the existing manager and approval rules.
+- `POST /v1/sites/:id/theme-upload` accepts a theme ZIP of up to 16 MB, finds
+  the theme in folders or nested ZIPs, and rebuilds it under one folder. The
+  site downloads it once from `/v1/theme-packages/<ticket>.zip`. The package
+  waits in server memory, so this needs one server process, and the site must
+  be able to reach this server's public address.
 
 ## Platform 0.15.3 - bundled font, optional challenge solver, Iran deploy files
 

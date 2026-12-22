@@ -136,7 +136,8 @@ Support**. Keep these roles explicit instead of mixing the names casually.
   layout stay in `panel.css`/`digiwp.css`. Spec:
   `hub/docs/liquid-glass-design-system.md`. Keep its accessibility gates
   (no-blur support, reduced transparency, more contrast, reduced motion).
-- `hub/nginx.conf` — same-origin API proxy and static caching policy.
+- `hub/nginx.conf` — same-origin API proxy and static caching policy. The 16 MB
+  body limit matches `MAX_THEME_UPLOAD` in `server/src/theme-archives.js`.
 - `scripts/build-digiwp-ai-bridge.sh` — branded self-hosted runtime artifact;
   deliberately excludes repository development playbooks.
 - `scripts/build-wporg-bridge.sh` — WordPress.org artifact with updater and
@@ -1605,7 +1606,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.15.3** (bundled Vazirmatn, optional FlareSolverr, 2026-12-22), shared by `hub/package.json` and
+- Current platform version: **0.16.0** (theme ZIP upload and site tools page, 2026-12-22), shared by `hub/package.json` and
 
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a
