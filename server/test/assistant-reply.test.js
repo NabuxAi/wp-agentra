@@ -53,3 +53,9 @@ test('a reply whose text field is blank is not treated as unwrapped', () => {
   const raw = '{"reply":"   ","pending":1}'
   assert.equal(plainReply(raw), raw)
 })
+
+test('JSON labels are case insensitive and may be indented after the fence', () => {
+  for (const label of ['JSON', 'Json', ' json']) {
+    assert.equal(plainReply('```' + label + '\n{"reply":"پاسخ"}\n```'), 'پاسخ')
+  }
+})

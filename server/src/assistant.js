@@ -64,7 +64,7 @@ export function plainReply(content) {
   const text = String(content ?? '').replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, '').replace(/<think\b[^>]*>[\s\S]*$/gi, '').trim()
   if (!text) return ''
 
-  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/)
+  const fenced = text.match(/^```(?:[ \t]*json(?=\s|\{))?\s*([\s\S]*?)\s*```$/i)
   const inner = fenced ? fenced[1].trim() : text
   if (!inner.startsWith('{')) return fenced ? inner : text
 
