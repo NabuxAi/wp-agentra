@@ -75,6 +75,11 @@ if (!dsn) {
         ] } }))
       }
       const { name, arguments: args } = rpc.params
+      if (['get_posts', 'get_pages', 'list_pages', 'list_posts'].includes(name)) {
+        return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: {
+          content: [{ type: 'text', text: JSON.stringify({ ran: name, args }) }],
+        } }))
+      }
       if (name === 'create_posts') {
         const data = { id: 42, status: args.status, title: { raw: args.title } }
         return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: {
@@ -250,6 +255,77 @@ if (!dsn) {
   const wpEdit = { path: 'plugins/test/main.php', search: 'old', replace: 'new' }
   const siteTool = (token, siteId, tool, args) => rpc(token, 'tools/call', {
     name: 'call_site_tool', arguments: { site: siteId, tool, arguments: args },
+  })
+
+  test('page and post GETs preserve filters or numeric IDs without creating approvals', async () => {
+    const { auth } = await account()
+    const siteId = await pairedSite(auth)
+    const { token } = await newToken(auth)
+    reached.length = 0
+    for (const type of ['pages', 'posts']) {
+      const filters = { search: 'example', per_page: 5, page: 2 }
+      assert.deepEqual(callText(await siteTool(token, siteId, 'get_' + type, filters)), { ran: 'list_' + type, args: filters })
+      assert.deepEqual(callText(await siteTool(token, siteId, 'get_' + type, { id: 42 })), { ran: 'get_' + type, args: { id: 42 } })
+      for (const id of [null, '', 0, -1, '1/path', 1.2, true]) {
+        const invalid = await siteTool(token, siteId, 'get_' + type, { id })
+        assert.equal(invalid.body.result.isError, true)
+      }
+    }
+    assert.equal(callText(await siteTool(token, siteId, 'get_pages')).ran, 'list_pages')
+    const panel = await send('/sites/' + siteId + '/actions', { method: 'POST', headers: auth,
+      body: JSON.stringify({ tool: 'get_posts', args: { slug: 'sample' } }) })
+    assert.equal(panel.status, 200)
+    assert.deepEqual(reached, ['list_pages', 'get_pages', 'list_posts', 'get_posts', 'list_pages', 'list_posts'])
+    assert.deepEqual((await send('/sites/' + siteId + '/proposals', { headers: auth })).body.proposals, [])
+    assert.equal(callText(await siteTool(token, siteId, 'update_pages', { id: 42 })).requiresApproval, true)
+  })
+
+  test('malformed edits never reach approval or a direct grant, empty replacements remain valid', async () => {
+    const { auth } = await account()
+    const siteId = await pairedSite(auth)
+    const { token } = await newToken(auth)
+    const scoped = await newToken(auth, { siteId, paths: [wpEdit.path] })
+    reached.length = 0
+    for (const tool of ['edit_file', 'edit_file_with_backup']) {
+      for (const args of [{ path: wpEdit.path }, { ...wpEdit, search: '' }, { ...wpEdit, replace: null },
+        { ...wpEdit, replace_all: 'false' }, { ...wpEdit, replace: undefined }, [], 'bad']) {
+        const response = await siteTool(token, siteId, tool, args)
+        assert.equal(response.body.result.isError, true)
+      }
+    }
+    const invalid = await siteTool(scoped.token, siteId, 'edit_file', { ...wpEdit, search: '' })
+    assert.match(invalid.body.result.content[0].text, /read_file.*search.*replace/)
+    const panel = await send('/sites/' + siteId + '/actions', { method: 'POST', headers: { ...auth, 'accept-language': 'fa' },
+      body: JSON.stringify({ tool: 'edit_file_with_backup', args: { path: wpEdit.path } }) })
+    assert.equal(panel.status, 400)
+    assert.match(panel.body.message, /متن دقیق/)
+    assert.deepEqual(reached, [])
+    assert.deepEqual((await send('/sites/' + siteId + '/proposals', { headers: auth })).body.proposals, [])
+    const edit = { path: 'mu-plugins/example/site.css', search: ' ', replace: '' }
+    const valid = callText(await siteTool(token, siteId, 'edit_file_with_backup', edit))
+    assert.equal(valid.requiresApproval, true)
+    const approved = await send('/sites/' + siteId + '/proposals/' + valid.proposalId + '/approve', { method: 'POST', headers: auth })
+    assert.deepEqual(JSON.parse(approved.body.result.content[0].text).args, edit)
+    assert.deepEqual(reached, ['edit_file_with_backup'])
+  })
+
+  test('old pending edits with missing text fail locally once, old page queries use the list tool', async () => {
+    const { record } = await import('../src/proposals.js')
+    const { auth, id: userId } = await account()
+    const siteId = await pairedSite(auth)
+    const approve = id => send('/sites/' + siteId + '/proposals/' + id + '/approve', { method: 'POST', headers: auth })
+    const create = (tool, args) => record({ siteId, userId, tool, args, kind: 'sensitive', authority: 'confirm' })
+    const edit = await create('edit_file_with_backup', { path: wpEdit.path })
+    const read = await create('get_pages', { search: 'example' })
+    reached.length = 0
+    assert.equal((await approve(edit.id)).status, 400)
+    assert.equal((await approve(edit.id)).status, 409)
+    assert.equal((await approve(read.id)).status, 200)
+    assert.deepEqual(reached, ['list_pages'])
+    const view = await send('/sites/' + siteId + '/incidents', { headers: auth })
+    const failed = view.body.proposalDecisions.find(row => row.id === edit.id)
+    assert.equal(failed.execution, 'failed')
+    assert.match(failed.error, /read_file/)
   })
 
   test('owner-selected YOLO runs known site operations directly and retains access checks', async () => {
@@ -565,6 +641,9 @@ if (!dsn) {
     assert.equal(callText(read).ran, 'site_info')
     const refused = await rpc(token, 'tools/call', { name: 'call_site_tool', arguments: { site: siteId, tool: 'flush_cache', arguments: { id: 1 } } })
     assert.equal(refused.body.result.isError, true)
+    for (const name of ['get_pages', 'get_posts', 'list_pages', 'list_posts']) {
+      assert.equal((await siteTool(token, siteId, name, { status: 'private' })).body.result.isError, true)
+    }
     assert.deepEqual(reached, ['site_info'])
   })
 

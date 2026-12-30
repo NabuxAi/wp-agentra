@@ -2,17 +2,12 @@ import { sites } from './store.js'
 import { callTool, ConnectorError } from './connector.js'
 import * as events from './events.js'
 import { errorMessage, httpError } from './i18n.js'
-
-const PATH = /^(plugins|themes|mu-plugins)(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$/
-
-function validPath(path) {
-  return typeof path === 'string' && path.length <= 512 && PATH.test(path) && !/[\r\n]/.test(path)
-}
+import { validEditPath } from './tool-input.js'
 
 export async function validateFileEditGrant(userId, grant) {
   if (grant === undefined || grant === null) return null
   const { siteId, paths } = grant
-  if (typeof siteId !== 'string' || !Array.isArray(paths) || paths.length < 1 || paths.length > 50 || !paths.every(validPath)) {
+  if (typeof siteId !== 'string' || !Array.isArray(paths) || paths.length < 1 || paths.length > 50 || !paths.every(validEditPath)) {
     throw httpError(400, 'mcp.invalidFileEditGrant')
   }
   return { siteId: await ownedEditSite(userId, siteId), paths: [...new Set(paths)] }
@@ -47,7 +42,7 @@ async function ownedEditSite(userId, siteId) {
 
 export function isGrantedEdit(user, site, args) {
   const grant = fileEditGrant(user, site)
-  return grant !== null && !args.theme && validPath(args.path) &&
+  return grant !== null && !args.theme && validEditPath(args.path) &&
     ((!user.fileEdit && grant.paths === null) || (Array.isArray(grant.paths) && grant.paths.includes(args.path)))
 }
 

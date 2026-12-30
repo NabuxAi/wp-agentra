@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.12
+ * Version: 3.9.13
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.12' );
+define( 'CB_VERSION', '3.9.13' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -263,8 +263,11 @@ function cb_op_edit_file( $args ) {
 function cb_file_replacement( $content, $args, $max_bytes = null ) {
 	$search  = $args['search'] ?? null;
 	$replace = $args['replace'] ?? null;
+	if ( array_key_exists( 'replace_all', $args ) && ! is_bool( $args['replace_all'] ) ) {
+		return new WP_Error( 'cb_bad_edit', 'replace_all must be a boolean.' );
+	}
 	if ( ! is_string( $search ) || '' === $search || ! is_string( $replace ) ) {
-		return new WP_Error( 'cb_bad_edit', 'A non-empty search string and a replacement string are required.' );
+		return new WP_Error( 'cb_bad_edit', 'Read the file first. Pass a non-empty exact string in search and a string in replace (use "" to remove the match).' );
 	}
 	$count   = substr_count( $content, $search );
 	if ( $count === 0 ) {
@@ -326,7 +329,7 @@ function cb_file_edit_staging_root( $path, $configured ) {
 		return new WP_Error( 'cb_edit_staging', 'Use an absolute path for private file-edit storage.' );
 	}
 	clearstatcache( true, $path );
-	$temp_dir = realpath( $path );
+	$temp_dir = @realpath( $path );
 	if ( false === $temp_dir || ! is_dir( $temp_dir ) || ! is_writable( $temp_dir ) ) {
 		return new WP_Error( 'cb_edit_staging', 'Private temporary storage must exist and be writable by PHP.' );
 	}
@@ -357,44 +360,82 @@ function cb_file_edit_staging_root( $path, $configured ) {
 }
 
 /**
- * Stage privately, then replace in one rename on the same mount.
- * A failed write/rename leaves the original in place.
+ * Select a private stage for this particular file. Never silently bypass
+ * storage pinned by an admin. Automatic candidates are parents only: create
+ * a fresh 0700 child, never reuse an existing staging folder.
  */
-function cb_replace_file_atomically( $target, $before, $after ) {
+function cb_file_edit_stage( $target, $device ) {
 	$configured = defined( 'CB_FILE_EDIT_STAGING_DIR' ) ? CB_FILE_EDIT_STAGING_DIR : get_option( 'cb_file_edit_staging_dir', '' );
-	$temp_dir = cb_file_edit_staging_root( '' === $configured ? sys_get_temp_dir() : $configured, '' !== $configured );
-	if ( is_wp_error( $temp_dir ) ) {
-		return $temp_dir;
+	$pinned = '' !== $configured;
+	$paths = $pinned ? array( $configured ) : array( sys_get_temp_dir() );
+	if ( ! $pinned ) {
+		if ( defined( 'WP_TEMP_DIR' ) ) {
+			$paths[] = WP_TEMP_DIR;
+		}
+		// Shared hosting commonly mounts /home separately from /tmp.
+		// ABSPATH may be a subdirectory, so never guess the public boundary.
+		$web = ! empty( $_SERVER['DOCUMENT_ROOT'] ) ? @realpath( $_SERVER['DOCUMENT_ROOT'] ) : false;
+		if ( $web && is_dir( $web ) && dirname( $web ) !== $web ) {
+			$parent = dirname( $web );
+			if ( @is_dir( $parent . '/tmp' ) && ! @is_link( $parent . '/tmp' ) ) {
+				$paths[] = $parent . '/tmp';
+			}
+			$paths[] = $parent;
+		}
 	}
+
+	$error = null;
+	foreach ( $paths as $path ) {
+		$root = cb_file_edit_staging_root( $path, $pinned );
+		if ( is_wp_error( $root ) ) {
+			$error = $error ?? $root;
+			continue;
+		}
+		$storage = @stat( $root );
+		if ( ! $storage || ( '\\' !== DIRECTORY_SEPARATOR && ( $storage['mode'] & 0022 ) && ! ( $storage['mode'] & 01000 ) ) ) {
+			$error = $error ?? new WP_Error( 'cb_edit_staging', 'Could not verify private temporary storage permissions.' );
+			continue;
+		}
+		if ( $device !== $storage['dev'] ) {
+			$error = new WP_Error( 'cb_edit_mount', 'Private temporary storage must be on the same filesystem as the file. Set a private folder on that mount in DigiWP Bridge settings.' );
+			continue;
+		}
+		$stage = $root . '/cb-edit-' . wp_generate_uuid4();
+		if ( ! @mkdir( $stage, 0700 ) ) {
+			$error = $error ?? new WP_Error( 'cb_edit_staging', 'Could not stage the file.' );
+			continue;
+		}
+		// Device IDs alone cannot distinguish separate bind mounts. Verify
+		// with a hard link before writing any replacement bytes.
+		$probe = $stage . '/mount-check';
+		if ( ! function_exists( 'link' ) || ! @link( $target, $probe ) ) {
+			@rmdir( $stage );
+			$error = new WP_Error( 'cb_edit_mount', 'Could not verify atomic replacement on the same mount. Check the private folder mount and PHP hard-link permissions.' );
+			continue;
+		}
+		if ( ! @unlink( $probe ) ) {
+			@unlink( $probe );
+			@rmdir( $stage );
+			return new WP_Error( 'cb_edit_staging', 'Could not clean up the private file-edit mount check.' );
+		}
+		return $stage;
+	}
+	return $error;
+}
+
+/** Stage privately, then replace in one rename on the same mount. */
+function cb_replace_file_atomically( $target, $before, $after ) {
 	clearstatcache( true, $target );
 	$original = @stat( $target );
 	if ( ! $original ) {
 		return new WP_Error( 'cb_edit_target_stat', 'Could not inspect the destination file before replacing it.' );
 	}
-	$storage  = @stat( $temp_dir );
-	if ( ! $storage ) {
-		return new WP_Error( 'cb_edit_staging', 'Could not inspect private temporary storage.' );
-	}
-	if ( $original['dev'] !== $storage['dev'] ) {
-		return new WP_Error( 'cb_edit_mount', 'Private temporary storage must be on the same filesystem as the file. Set a private folder on that mount in DigiWP Bridge settings.' );
-	}
-	$stage = $temp_dir . '/cb-edit-' . wp_generate_uuid4();
-	if ( ! @mkdir( $stage, 0700 ) ) {
-		return new WP_Error( 'cb_edit_staging', 'Could not stage the file.' );
+	$stage = cb_file_edit_stage( $target, $original['dev'] );
+	if ( is_wp_error( $stage ) ) {
+		return $stage;
 	}
 	$temp = $stage . '/file';
-	$probe = $stage . '/mount-check';
 	try {
-		// A same-device check alone misses separate bind mounts. A hard link
-		// can only succeed across paths PHP can reach on the same mount. The
-		// probe stays in the private directory and rename cannot fall back
-		// to a cross-mount copy after a successful check.
-		if ( ! function_exists( 'link' ) || ! @link( $target, $probe ) ) {
-			return new WP_Error( 'cb_edit_mount', 'Could not verify atomic replacement on the same mount. Check the private folder mount and PHP hard-link permissions.' );
-		}
-		if ( ! @unlink( $probe ) ) {
-			return new WP_Error( 'cb_edit_staging', 'Could not clean up the private file-edit mount check.' );
-		}
 		if ( strlen( $after ) !== @file_put_contents( $temp, $after ) ||
 			! @chmod( $temp, $original['mode'] & 0777 ) ) {
 			return new WP_Error( 'cb_edit_staging', 'Could not stage the new contents with the file permissions.' );
@@ -417,9 +458,6 @@ function cb_replace_file_atomically( $target, $before, $after ) {
 		}
 		return true;
 	} finally {
-		if ( is_file( $probe ) || is_link( $probe ) ) {
-			@unlink( $probe );
-		}
 		if ( is_file( $temp ) ) {
 			@unlink( $temp );
 		}
@@ -2483,7 +2521,7 @@ function cb_tools() {
 		),
 		array(
 			'name' => 'edit_file', 'description' => 'Replace a unique search string in a file. Set replace_all=true to replace every occurrence.',
-			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'theme' => $theme, 'path' => $path, 'search' => array( 'type' => 'string' ), 'replace' => array( 'type' => 'string' ), 'replace_all' => array( 'type' => 'boolean' ) ), 'required' => array( 'path', 'search', 'replace' ) ), 'op' => 'cb_op_edit_file',
+			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'theme' => $theme, 'path' => $path, 'search' => array( 'type' => 'string', 'minLength' => 1, 'description' => 'Exact text from read_file.' ), 'replace' => array( 'type' => 'string', 'description' => 'Replacement text. Use an empty string to remove the match.' ), 'replace_all' => array( 'type' => 'boolean' ) ), 'required' => array( 'path', 'search', 'replace' ) ), 'op' => 'cb_op_edit_file',
 		),
 		array(
 			'name' => 'delete_file', 'description' => 'Delete a theme or plugin file.',
@@ -2551,12 +2589,19 @@ function cb_tools() {
 
 	// ---- Auto-generated CRUD tools (WordPress + WooCommerce content) ----
 	$nocreate = array( 'media' ); // media is created via upload_media_from_url
+	$list_schema = array( 'type' => 'object', 'properties' => array( 'per_page' => array( 'type' => 'integer' ), 'page' => array( 'type' => 'integer' ), 'search' => array( 'type' => 'string' ) ) );
 	foreach ( cb_rest_resources() as $r => $route ) {
 		$tools[] = array( 'name' => "list_$r", 'description' => "List $r (filters: per_page, page, search, etc.).",
-			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'per_page' => array( 'type' => 'integer' ), 'page' => array( 'type' => 'integer' ), 'search' => array( 'type' => 'string' ) ) ),
+			'inputSchema' => $list_schema,
 			'rest' => array( 'kind' => 'list', 'route' => $route ) );
-		$tools[] = array( 'name' => "get_$r", 'description' => "Get a single $r by id.",
-			'inputSchema' => array( 'type' => 'object', 'properties' => array( 'id' => array( 'type' => 'integer' ) ), 'required' => array( 'id' ) ),
+		$content_item = in_array( $r, array( 'posts', 'pages' ), true );
+		$get_schema = array( 'type' => 'object', 'properties' => array( 'id' => array( 'type' => 'integer' ) ), 'required' => array( 'id' ) );
+		if ( $content_item ) {
+			$get_schema = $list_schema;
+			$get_schema['properties']['id'] = array( 'type' => 'integer', 'minimum' => 1 );
+		}
+		$tools[] = array( 'name' => "get_$r", 'description' => $content_item ? "Get one item by positive id. Without id, lists items like list_$r." : "Get a single $r by id.",
+			'inputSchema' => $get_schema,
 			'rest' => array( 'kind' => 'item', 'route' => $route ) );
 		if ( ! in_array( $r, $nocreate, true ) ) {
 			$tools[] = array( 'name' => "create_$r", 'description' => "Create a $r. Pass resource fields directly as arguments (e.g. title, content, status, name, price, meta…).",
@@ -2631,7 +2676,7 @@ function cb_tools() {
 
 	// Backups, taken by this plugin. Real snapshots, not a status screen.
 	$tools[] = array( 'name' => 'backup_run', 'description' => 'Take a snapshot of this site now: full database dump always, and optionally a zip of wp-content or selected sections. The dump is written in pure PHP so it works on hosts where exec() is disabled, and is verified complete before being recorded. Old snapshots beyond `keep` are pruned.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'files' => array( 'type' => 'boolean', 'description' => 'Also archive wp-content. Slow and large on media-heavy sites.' ), 'sections' => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Selectable sections: db, plugins, themes, uploads.' ), 'label' => array( 'type' => 'string' ), 'keep' => array( 'type' => 'integer', 'description' => 'How many snapshots to retain (default 7).' ) ) ), 'op' => 'cb_op_backup_run' );
-	$tools[] = array( 'name' => 'edit_file_with_backup', 'description' => 'Edit an existing wp-content-relative plugin or theme file and save its previous contents in a private backup.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'path' => $path, 'search' => array( 'type' => 'string' ), 'replace' => array( 'type' => 'string' ), 'replace_all' => array( 'type' => 'boolean' ) ), 'required' => array( 'path', 'search', 'replace' ) ), 'op' => 'cb_op_edit_file_with_backup' );
+	$tools[] = array( 'name' => 'edit_file_with_backup', 'description' => 'Edit an existing wp-content-relative plugin or theme file and save its previous contents in a private backup.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'path' => $path, 'search' => array( 'type' => 'string', 'minLength' => 1, 'description' => 'Exact text from read_file.' ), 'replace' => array( 'type' => 'string', 'description' => 'Replacement text. Use an empty string to remove the match.' ), 'replace_all' => array( 'type' => 'boolean' ) ), 'required' => array( 'path', 'search', 'replace' ) ), 'op' => 'cb_op_edit_file_with_backup' );
 	$tools[] = array( 'name' => 'restore_file_edit', 'description' => 'Restore a backed-up file edit by backup ID if the file still matches that edit.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'backup_id' => array( 'type' => 'string' ) ), 'required' => array( 'backup_id' ) ), 'op' => 'cb_op_restore_file_edit' );
 	$tools[] = array( 'name' => 'backup_list', 'description' => 'Every snapshot this site actually holds, with size, table and row counts, and whether the dump was verified complete. Read-only.', 'inputSchema' => array( 'type' => 'object', 'properties' => new stdClass() ), 'op' => 'cb_op_backup_list', 'noargs' => true );
 	$tools[] = array( 'name' => 'backup_preflight', 'description' => 'Check free host disk space and estimate backup size and duration per section (db, plugins, themes, uploads). Read-only.', 'inputSchema' => array( 'type' => 'object', 'properties' => new stdClass() ), 'op' => 'cb_op_backup_preflight', 'noargs' => true );
@@ -4818,6 +4863,13 @@ function cb_run_tool_dispatch( $name, $args ) {
 function cb_run_rest_tool( $meta, $args ) {
 	$route = $meta['route'];
 	$kind  = $meta['kind'];
+	$content_item = 'item' === $kind && in_array( $route, array( '/wp/v2/posts', '/wp/v2/pages' ), true );
+	if ( $content_item && ! array_key_exists( 'id', $args ) ) {
+		$kind = 'list';
+	} elseif ( $content_item && ! ( ( is_int( $args['id'] ) && $args['id'] > 0 ) ||
+		( is_string( $args['id'] ) && preg_match( '/^[1-9][0-9]*$/D', $args['id'] ) ) ) ) {
+		return new WP_Error( 'cb_no_id', 'Use a positive integer id for a single item or omit id to list items.' );
+	}
 	if ( $kind === 'list' ) {
 		return cb_op_wp_rest( array( 'method' => 'GET', 'route' => $route, 'params' => $args ) );
 	}
@@ -7926,7 +7978,7 @@ function cb_settings_page() {
 				<input type="hidden" name="cb_edit_staging_save" value="1">
 				<label for="cb-edit-staging-dir"><?php esc_html_e( 'Absolute private directory path', 'wp-claude-bridge' ); ?></label>
 				<input type="text" id="cb-edit-staging-dir" name="cb_edit_staging_dir" class="large-text" value="<?php echo esc_attr( get_option( 'cb_file_edit_staging_dir', '' ) ); ?>">
-				<p class="description"><?php esc_html_e( 'An empty path uses the PHP system temporary directory. The mount is checked against each destination file before replacement.', 'wp-claude-bridge' ); ?></p>
+				<p class="description"><?php esc_html_e( 'Leave blank to check PHP and WordPress temporary storage, then the tmp directory beside the document root and its parent. Only a private stage outside the web roots on the target mount can be used.', 'wp-claude-bridge' ); ?></p>
 				<?php submit_button( __( 'Save private file-edit storage', 'wp-claude-bridge' ) ); ?>
 			</form>
 		<?php endif; ?>

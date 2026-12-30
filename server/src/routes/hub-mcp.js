@@ -13,7 +13,7 @@
 //
 // Three tools: list_sites, site_tools, call_site_tool. The policy is the
 // panel's own (/sites/:id/actions), not a new one:
-//   - a view-only member may run read-only tools; owner and admin run changes;
+//   - post/page reads and changes require a manager. Other reads allow viewers;
 //   - sensitive calls become proposals. A site owner may grant one token
 //     backed-up file edits or a temporary window to create new post drafts;
 //   - a change that ran is written to the site's event log.
@@ -28,6 +28,7 @@ import { oauthConfig, oauthChallenge, resourceFor } from '../mcp-oauth-config.js
 import * as connector from '../connector.js'
 import * as proposals from '../proposals.js'
 import * as events from '../events.js'
+import { checkedTool, CONTENT_READS, TOOL_INPUT_GUIDE } from '../tool-input.js'
 import { classify, isYoloTool } from '../authority.js'
 import { limiter, clientIp } from '../security/ratelimit.js'
 import { errorMessage, httpError } from '../i18n.js'
@@ -69,13 +70,13 @@ const TOOLS = [
   },
   {
     name: 'call_site_tool',
-    description: 'Run one tool on one site. Read-only tools run for every member. Changes run for the owner and admins. Sensitive tools require approval in Alerts. A file-edit grant authorizes backed-up edits to existing files within its scope using the edit tools listed by site_tools. Pass a wp-content-relative path, for example plugins/example/main.php. ' + PLUGIN_CREATION_APPROVAL,
+    description: 'Run one tool on one site. Post and page reads and all changes require the owner or an admin. Sensitive tools require approval in Alerts. A file-edit grant authorizes backed-up edits to existing files within its scope using the edit tools listed by site_tools. Pass a wp-content-relative path, for example plugins/example/main.php. ' + TOOL_INPUT_GUIDE + ' ' + PLUGIN_CREATION_APPROVAL,
     inputSchema: {
       type: 'object',
       properties: {
         site: { type: 'string', description: 'Site id, URL or host, from list_sites.' },
         tool: { type: 'string', description: 'Tool name, from site_tools.' },
-        arguments: { type: 'object', description: 'The tool\'s arguments.', additionalProperties: true },
+        arguments: { type: 'object', description: 'Put all tool inputs here as a JSON object matching the site_tools inputSchema.', additionalProperties: true },
       },
       required: ['site', 'tool'],
       additionalProperties: false,
@@ -267,11 +268,18 @@ export async function runTool(user, name, args = {}, { federated = false } = {})
   }
 
   // call_site_tool
-  const tool = String(args.tool || '').trim()
-  const toolArgs = args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments) ? args.arguments : {}
-  if (!tool) return textResult('`tool` is required.', true)
+  const requested = String(args.tool || '').trim()
+  const toolArgs = args.arguments === undefined ? {} : args.arguments
+  if (!requested) return textResult('`tool` is required.', true)
+  if (Object.keys(args).some(key => !['site', 'tool', 'arguments'].includes(key))) {
+    return textResult('Put tool inputs inside arguments, alongside site and tool. ' + TOOL_INPUT_GUIDE, true)
+  }
+  const tool = checkedTool(requested, toolArgs)
   const kind = classify(tool, toolArgs)
 
+  if (CONTENT_READS.includes(tool) && !['owner', 'admin'].includes(site.member_role)) {
+    return textResult('Only the site owner or an admin can read WordPress posts and pages through this connector.', true)
+  }
   if (kind !== 'read' && site.member_role !== 'owner' && site.member_role !== 'admin') {
     return textResult(`Only the site owner or an admin can run "${tool}" (${kind}); with view-only access you can run read-only tools.`, true)
   }

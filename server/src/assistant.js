@@ -18,7 +18,8 @@ import { config } from './config.js'
 import { updatesFromStatus } from './live.js'
 import { classify, offeredTools, permits, readAuthority } from './authority.js'
 import * as proposalStore from './proposals.js'
-import { t, normalizeLocale, DEFAULT_LOCALE } from './i18n.js'
+import { checkedTool, TOOL_INPUT_GUIDE } from './tool-input.js'
+import { t, normalizeLocale, DEFAULT_LOCALE, errorMessage } from './i18n.js'
 import { monitors } from './monitors.store.js'
 
 /**
@@ -309,12 +310,18 @@ function toolSchemas(level) {
  * nothing.
  */
 async function runToolCall(site, level, call, proposals, locale) {
-  const name = call?.function?.name || ''
+  let name = call?.function?.name || ''
   let args = {}
   try {
     args = call?.function?.arguments ? JSON.parse(call.function.arguments) : {}
   } catch {
     return { ok: false, error: 'arguments were not valid JSON' }
+  }
+
+  try {
+    name = checkedTool(name, args)
+  } catch (error) {
+    return { ok: false, error: errorMessage(locale, error) }
   }
 
   // Args matter to the verdict: job_start covers seven jobs and two of them
@@ -352,6 +359,9 @@ async function runToolCall(site, level, call, proposals, locale) {
       name,
       args,
     )
+    if (result?.isError) {
+      return { ok: false, error: result.content?.find(item => item.type === 'text')?.text || t(locale, 'sites.actionFailed') }
+    }
     // Anything that changed the site is logged, whether a human asked for it or
     // the assistant did it under standing authority. "Nobody remembers doing
     // that" is exactly what an audit trail is for.
@@ -414,6 +424,7 @@ export async function answer(site, message, { maxToolSteps, locale = DEFAULT_LOC
     // The model has to know the shape of its own permission, or it will either
     // promise actions it cannot take or refuse ones it can.
     'TOOLS: you may call the site\'s tools to check something rather than guess.',
+    TOOL_INPUT_GUIDE,
     `AUTHORITY: ${readAuthority(site.authority)}.`,
     '- report:  you may read anything. Changes are never performed, only proposed.',
     '- confirm: you may read anything. A change is proposed for the owner to approve, not performed.',

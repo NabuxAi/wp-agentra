@@ -146,7 +146,9 @@ test('every tool the policy calls sensitive is held by the route', async () => {
   // all of it rather than a subset someone typed out again.
   for (const tool of SENSITIVE_TOOLS) {
     relayed = []
-    const res = await act({ tool, args: {} })
+    const args = ['edit_file', 'edit_file_with_backup'].includes(tool)
+      ? { path: 'themes/sample/style.css', search: 'red', replace: 'blue' } : {}
+    const res = await act({ tool, args })
     assert.equal(res.status, 202, `${tool} was not held for approval`)
     assert.equal(relayed.length, 0, `${tool} reached the site unapproved`)
   }

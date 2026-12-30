@@ -475,3 +475,55 @@ test('Persian typography uses local Vazirmatn faces and one variable Yekan Bakh 
   expect(face).toBe('100 950')
   await expect(page.locator('.panel-frame')).toHaveCSS('font-family', /Vazirmatn/)
 })
+
+test('Persian Alerts explains previous WordPress failures without replaying them', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 })
+  const requests = await setup(page, { lang: 'fa' })
+  const failed = (tool, error) => ({ id: 'prop_' + tool, status: 'approved', tool, execution: 'failed', error })
+  await page.route('**/api/sites/shop/incidents', (route) => route.fulfill({ json: {
+    list: [], canManage: true, proposals: [],
+    proposalDecisions: [
+      failed('edit_file_with_backup', 'Private temporary storage must be on the same filesystem as the file.'),
+      failed('edit_file', 'A non-empty search string and a replacement string are required.'),
+      failed('get_pages', 'id is required.'), failed('get_posts', 'id is required.'),
+    ],
+  } }))
+  await page.goto('/site/shop/incidents')
+  await expect(page.getByText(/۳\.۹\.۱۳/)).toBeVisible()
+  await expect(page.getByText(/read_file.*search.*replace/)).toBeVisible()
+  for (const list of ['list_pages', 'list_posts']) await expect(page.getByText(new RegExp(list))).toBeVisible()
+  await expect(page.getByText('اجرا ناموفق بود', { exact: true })).toHaveCount(4)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect(requests.filter(path => path.includes('/proposals/') || path.endsWith('/actions'))).toEqual([])
+})
+
+test('file edit tool validates text before confirmation and permits an empty replacement', async ({ page }) => {
+  await setup(page)
+  await page.route('**/api/sites', route => route.fulfill({ json: [{ ...sites[0], role: 'owner' }] }))
+  await page.route('**/api/sites/shop/tool-catalog', route => route.fulfill({ json: {
+    tools: [{ name: 'edit_file_with_backup', kind: 'sensitive' }],
+  } }))
+  const edits = []
+  await page.route('**/api/sites/shop/actions', route => {
+    const body = route.request().postDataJSON()
+    if (body.action !== 'list_themes') edits.push(body)
+    return route.fulfill({ json: { ok: true, relayed: true, result: { structuredContent: { themes: [] } } } })
+  })
+  let confirmations = 0
+  page.on('dialog', async dialog => { confirmations++; await dialog.accept() })
+  await page.goto('/site/shop/tools')
+  await page.locator('.st-tool').click()
+  const path = 'themes/sample/header.php'
+  const args = page.locator('#st-args')
+  const run = page.getByRole('button', { name: 'اجرای ابزار', exact: true })
+  await args.fill(JSON.stringify({ path }))
+  await run.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'search' })).toBeVisible()
+  expect(confirmations).toBe(0)
+  const valid = { path, search: 'old', replace: '' }
+  await args.fill(JSON.stringify(valid))
+  await run.click()
+  await expect.poll(() => edits.length).toBe(1)
+  expect(confirmations).toBe(1)
+  expect(edits[0].args).toEqual(valid)
+})

@@ -1,3 +1,8 @@
+## 3.9.13 - Private file staging and content reads
+
+- Backed-up edits and restores can find private space on the target mount when PHP temp is elsewhere. An explicit host or administrator setting stays in force.
+- Page and post reads accept a list query without an id. Invalid ids and invalid edit inputs return actionable errors.
+
 ## 3.9.12 - DigiWP Guard
 
 - Detect unexpected executables outside wp-content and malicious SEO sitemap indicators.
@@ -9,6 +14,13 @@
 نسخهٔ پلتفرم شامل پنل کاربری (`hub`) و سرور واسط (`server`) است.
 نسخهٔ افزونهٔ WordPress جداگانه و از `CB_VERSION` در فایل افزونه خوانده می‌شود.
 شمارهٔ نسخهٔ پنل در پایین منوی کناری نمایش داده می‌شود و به همین گزارش لینک دارد.
+
+## [0.16.1] - 2026-12-30
+
+- مالک و مدیر سایت می‌توانند فهرست برگه‌ها و نوشته‌ها را بدون تأیید جداگانه بخوانند. اگر شناسه نفرستند، فیلترهای جست‌وجو به ابزار فهرست می‌رسد.
+- پنل و سرور پیش از درخواست تأیید، ورودی‌های ویرایش فایل را بررسی می‌کنند. می‌توان برای حذف متن، جایگزین را رشتهٔ خالی گذاشت.
+- بخش هشدارها علت و راه پیگیری خطاهای قبلی را کنار نتیجهٔ اصلی نشان می‌دهد. درخواست‌های قبلی خودکار تکرار نمی‌شوند.
+- برای انتخاب خودکار پوشهٔ موقت خصوصی روی همان فایل‌سیستم، افزونهٔ DigiWP Ai Bridge را به نسخهٔ ۳.۹.۱۳ یا جدیدتر به‌روز کنید.
 
 ## [0.16.0] - 2026-12-22
 

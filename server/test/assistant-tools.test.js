@@ -51,7 +51,7 @@ const call = (name, args = {}) => ({
  * which is the branch where a failure has to reach the model rather than being
  * swallowed.
  */
-function harness(turns, { toolFails = false } = {}) {
+function harness(turns, { toolFails = false, rejectedTool } = {}) {
   const sentToModel = []
   const calledTools = []
   let turn = 0
@@ -68,6 +68,9 @@ function harness(turns, { toolFails = false } = {}) {
     // Everything else is the managed site's MCP endpoint.
     const body = JSON.parse(opts.body)
     calledTools.push({ name: body.params.name, args: body.params.arguments })
+    if (rejectedTool && body.params.name === rejectedTool) {
+      return respond({ result: { isError: true, content: [{ type: 'text', text: 'Search string not found in file.' }] } })
+    }
     if (toolFails) {
       return respond({ error: { message: 'connector timeout' } }, 502)
     }
@@ -92,6 +95,29 @@ test('a read tool the model asks for actually reaches the site', async () => {
   )
   assert.equal(out.reply, 'سه افزونه فعال است.')
   assert.ok(out.ran?.includes('list_plugins'))
+})
+
+test('the assistant can list pages and correct invalid edits without asking for approval', async () => {
+  const { calledTools, sentToModel } = harness([
+    call('get_pages', { search: 'home' }),
+    call('edit_file_with_backup', { path: 'themes/test/header.php' }),
+    say('Read the file first.'),
+  ])
+  const out = await assistant.answer(SITE, 'check the pages', { maxToolSteps: 3 })
+  assert.ok(calledTools.some(c => c.name === 'list_pages' && c.args.search === 'home'))
+  assert.equal(calledTools.some(c => c.name === 'edit_file_with_backup'), false)
+  assert.match(sentToModel.at(-1).messages.at(-1).content, /read_file.*search.*replace/)
+  assert.equal(out.requiresApproval, undefined)
+})
+
+test('a WordPress tool error is not reported as an executed edit', async () => {
+  const { sentToModel } = harness([
+    call('edit_file_with_backup', { path: 'themes/test/header.php', search: 'before', replace: 'after' }),
+    say('No matching text.'),
+  ], { rejectedTool: 'edit_file_with_backup' })
+  const out = await assistant.answer({ ...SITE, authority: 'yolo' }, 'edit header')
+  assert.equal(out.ran, undefined)
+  assert.deepEqual(JSON.parse(sentToModel.at(-1).messages.at(-1).content), { ok: false, error: 'Search string not found in file.' })
 })
 
 test('under report, a change is proposed rather than performed', async () => {

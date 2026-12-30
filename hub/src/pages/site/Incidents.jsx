@@ -27,6 +27,22 @@ const EXECUTION = {
   unconfirmed: { label: 'incidents.executionUnconfirmed', variant: 'warning' },
 }
 
+// Historical failures stay in the audit log. Explain how a new request can
+// succeed without changing the original outcome or replaying the operation.
+function requestAdvice({ execution, tool, error }) {
+  if (execution !== 'failed' || typeof error !== 'string') return null
+  if (['get_posts', 'get_pages'].includes(tool) && error === 'id is required.') {
+    return t('incidents.contentReadHint', { list: tool === 'get_pages' ? 'list_pages' : 'list_posts' })
+  }
+  if (['edit_file', 'edit_file_with_backup'].includes(tool) && error.startsWith('A non-empty search string')) {
+    return t('incidents.editTextHint')
+  }
+  if (['edit_file_with_backup', 'restore_file_edit'].includes(tool) && error.startsWith('Private temporary storage must be on the same filesystem')) {
+    return t('incidents.editStorageHint')
+  }
+  return null
+}
+
 export default function Incidents() {
   const { siteId, site } = useOutletContext()
   const [data, setData] = useState(null)
@@ -278,6 +294,7 @@ export default function Incidents() {
           <h2 id="proposal-decisions-title" style={{ fontSize: 15, marginBlock: '0 12px' }}>{t('incidents.proposalDecisions')}</h2>
           {proposalDecisions.map((row) => {
             const execution = EXECUTION[row.execution]
+            const advice = requestAdvice(row)
             return (
               <article key={row.id} className="pbk-panel" style={{ padding: '12px 18px', marginBottom: 8, overflowWrap: 'anywhere' }}>
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -289,6 +306,7 @@ export default function Incidents() {
                   </time>}
                 </div>
                 <div><code dir="ltr">{row.id}</code>{row.path && <> · <bdi>{row.path}</bdi></>}</div>
+                {advice && <div>{advice}</div>}
                 {row.error && <div><bdi>{row.error}</bdi></div>}
               </article>
             )

@@ -26,6 +26,7 @@
 // the one where an unclassified tool runs unattended.
 // ============================================================
 import { t } from './i18n.js'
+import { CONTENT_READS } from './tool-input.js'
 
 /** Tools that only observe. Safe to run at any authority level. */
 export const READ_TOOLS = Object.freeze([
@@ -41,6 +42,7 @@ export const READ_TOOLS = Object.freeze([
   'list_themes',
   'list_files',
   'read_file',
+  ...CONTENT_READS,
   'list_revisions',
   'list_post_types',
   'list_taxonomies',
@@ -294,7 +296,7 @@ export function localizeReason(locale, reason) {
 /** The tools the model is offered at a given level: everything it may see. */
 export function offeredTools(level) {
   const authority = readAuthority(level)
-  if (authority === 'yolo') return [...READ_TOOLS, ...MUTATING_TOOLS, ...SENSITIVE_TOOLS, ...YOLO_CONTENT]
+  if (authority === 'yolo') return [...new Set([...READ_TOOLS, ...MUTATING_TOOLS, ...SENSITIVE_TOOLS, ...YOLO_CONTENT])]
   if (authority === 'auto') return [...READ_TOOLS, ...MUTATING_TOOLS]
   // At `report` and `confirm` the model is still shown the mutating tools, so
   // it can *propose* one precisely instead of describing it in prose. Whether

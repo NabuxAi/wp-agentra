@@ -1,6 +1,23 @@
 # WP Agentra — progress
 
-Last updated 2026-12-22 (0.16.0). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+Last updated 2026-12-30 (0.16.1). Companion to [`PRODUCT_SPEC.md`](PRODUCT_SPEC.md).
+
+## Platform 0.16.1 and plugin 3.9.13 - WordPress reads and edits
+
+- Hub MCP, the site tools API and the assistant check inputs before proposing
+  a change. Missing ids on page and post reads use the list endpoint even on
+  older connectors. Explicit invalid ids are refused. Viewer access stays
+  restricted because the connector reads content with WordPress admin rights.
+- An edit requires a path, nonempty literal search and string replacement.
+  An empty replacement is valid. Existing approvals stay single-use, and
+  Alerts keeps the original failure alongside guidance for the next request.
+- With no pinned storage, the connector checks PHP and WordPress temp paths
+  and the hosting account's tmp directory and parent of the document root.
+  Edit and restore use the same private stage, mount validation and atomic
+  rename. A host with no usable private directory still needs configuration.
+- Regression tests exercise two filesystems, backup and restore, permissions,
+  older pending requests and Persian mobile Alerts. The browser suite follows
+  the shipped Persian UI including migrated language preferences and local fonts.
 
 ## Platform 0.16.0 - theme ZIP upload and site tools page
 

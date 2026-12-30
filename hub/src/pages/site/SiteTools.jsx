@@ -188,6 +188,12 @@ function SiteToolsPage({ siteId, role }) {
     try {
       const params = JSON.parse(args)
       if (!params || Array.isArray(params) || typeof params !== 'object') throw new Error('JSON object required')
+      if (['edit_file', 'edit_file_with_backup'].includes(selected.name) &&
+          (typeof params.path !== 'string' || !params.path.trim() || typeof params.search !== 'string' ||
+           !params.search.length || typeof params.replace !== 'string' ||
+           (params.replace_all !== undefined && typeof params.replace_all !== 'boolean'))) {
+        throw new Error(l.editInput)
+      }
       perform(selected.name, params, {
         kind: selected.kind,
         refreshThemes: ['install_theme', 'activate_theme', 'delete_theme'].includes(selected.name),

@@ -1,5 +1,6 @@
 {
   "labels": {
+    "editInput": "Pass the file path in path, exact non-empty text in search and a string in replace. An empty replacement deletes the match. Optional replace_all must be true or false.",
     "title": "Themes & AI tools",
     "sub": "Manage WordPress through the site connection; preview inactive themes without changing production",
     "themes": "Installed themes",

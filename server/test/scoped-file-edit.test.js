@@ -68,9 +68,23 @@ if ( $other_mount ) {
 	expect( is_wp_error( $bad ) && $bad->code === 'cb_edit_mount', 'different mount accepted' );
 	expect( file_get_contents( $target ) === $old && count( $options ) === 1, 'mount failure changed original or left a snapshot' );
 	unset( $options['cb_file_edit_staging_dir'] );
+	// If the document root is unknown, do not stage beside a potentially public WordPress subfolder.
+	unset( $_SERVER['DOCUMENT_ROOT'] );
 	$bad = cb_op_edit_file_with_backup( $args );
-	expect( is_wp_error( $bad ) && $bad->code === 'cb_edit_mount', 'mismatched default PHP temp was accepted' );
-	expect( file_get_contents( $target ) === $old && count( $options ) === 0, 'mismatched PHP temp changed original or left a snapshot' );
+	expect( is_wp_error( $bad ) && $bad->code === 'cb_edit_mount', 'unsafe mount fallback' );
+	expect( file_get_contents( $target ) === $old && count( $options ) === 0, 'failed fallback changed original or left a snapshot' );
+	$_SERVER['DOCUMENT_ROOT'] = ABSPATH;
+	$auto = cb_op_edit_file_with_backup( $args );
+	expect( ! is_wp_error( $auto ) && file_get_contents( $target ) === $new, 'could not stage beside the web root' );
+	expect( ! is_wp_error( cb_op_restore_file_edit( $auto ) ) && file_get_contents( $target ) === $old, 'automatic restore failed' );
+	delete_option( 'cb_file_edit_' . $auto['backup_id'] );
+	expect( glob( dirname( ABSPATH ) . '/cb-edit-*' ) === array(), 'automatic staging leaked files' );
+	expect( glob( $other_mount . '/cb-edit-*' ) === array(), 'used the wrong mount' );
+	mkdir( dirname( ABSPATH ) . '/tmp', 0700 );
+	$stage = cb_file_edit_stage( $target, stat( $target )['dev'] );
+	expect( ! is_wp_error( $stage ) && dirname( $stage ) === dirname( ABSPATH ) . '/tmp', 'host tmp was not selected' );
+	expect( ( fileperms( $stage ) & 0777 ) === 0700, 'automatic staging was not private' );
+	rmdir( $stage );
 }
 $options['cb_file_edit_staging_dir'] = $private;
 $backup_available = false;
@@ -81,6 +95,14 @@ $backup_available = true;
 $invalid = cb_op_edit_file_with_backup( array( 'path' => $path, 'search' => "return 'old';", 'replace' => 'return (;' ) );
 expect( is_wp_error( $invalid ) && $invalid->code === 'cb_edit_syntax', 'invalid PHP was accepted' );
 expect( file_get_contents( $target ) === $old && count( $options ) === 1, 'invalid PHP changed the file or backup store' );
+
+foreach ( array( array( 'search' => '' ), array( 'replace' => null ), array( 'replace_all' => 'false' ) ) as $invalid_input ) {
+	$invalid = cb_op_edit_file_with_backup( array_merge( $args, $invalid_input ) );
+	expect( is_wp_error( $invalid ) && $invalid->code === 'cb_bad_edit', 'invalid file edit accepted' );
+}
+expect( file_get_contents( $target ) === $old && count( $options ) === 1, 'invalid edit changed the file or backup store' );
+$remove = cb_file_replacement( 'margin: 0;', array( 'search' => ' ', 'replace' => '' ) );
+expect( $remove['content'] === 'margin:0;', 'literal whitespace or empty replacement lost' );
 
 $first = cb_op_edit_file_with_backup( $args );
 expect( ! is_wp_error( $first ), is_wp_error( $first ) ? $first->message : '' );

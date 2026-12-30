@@ -43,7 +43,12 @@ AI/MCP client --------------------------------> WordPress plugin directly
      Connector Mode.
    - PHP 7.4+ / WordPress 5.6+ target.
    - Version at baseline: `3.7.4`.
-   - Release source: `3.9.10` (2026-12-07) makes `preview_url` a session: the
+   - Release source `3.9.13` (2026-12-30) checks temporary directories per
+     target, with an exclusive 0700 stage outside public roots, a device check
+     and a hard-link mount probe. If configured, only the chosen path is used. With
+     no setting, the plugin can use PHP temp, WP_TEMP_DIR or a safe location
+     next to a known document root. Never fall back to a public or in-place edit.
+   - Earlier, `3.9.10` (2026-12-07) makes `preview_url` a session: the
      link stores its token in the `comment_author_cb_preview` cookie (prefix chosen
      so page caches never serve a cached page to a previewer), the theme follows
      the visitor on site pages until "Exit preview" (`?cb_preview_exit=1`) or the
@@ -228,6 +233,11 @@ for UI convenience.
   and renewal. The API still accepts the original integer durations up to
   24 hours. `site_tools` lists the edit tools covered by an active grant.
   Token settings and Alerts explain that `create_plugin` requires approval.
+- Platform `0.16.1` validates tool inputs before approval and direct execution.
+  Owner/admin `get_pages` and `get_posts` without an id use the corresponding
+  list tool. These four reads can return private content and require a manager.
+  Invalid file edits never become new proposals. Preserve exact search text,
+  allow an empty replacement, and keep existing decisions single-use.
 - Platform `0.15.0` adds an owner-granted temporary permission for new post
   drafts on one locally owned site. Only `create_posts` with an explicit draft
   status and the permitted fields can use it. `site_tools` reports the scope
@@ -1170,6 +1180,11 @@ These rules override visual mockups and optimistic marketing copy:
 
 ## Verified test/build baseline
 
+The hub currently renders Persian and RTL even with an older English language
+preference. Browser checks use the Persian controls and the local Vazirmatn
+faces alongside the variable Yekan Bakh preload. Server error dictionaries
+still support Persian and English.
+
 Full gate on 2026-10-04 (i18n wave — hub/server/plugin multi-language
 surface; the wave's own first run was red: five string-pin tests still
 expected the plugin's pre-i18n Persian literals, and the compiler PHP
@@ -1606,8 +1621,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.16.0** (theme ZIP upload and site tools page, 2026-12-22), shared by `hub/package.json` and
-
+- Current platform version: **0.16.1** (content reads and file editing, 2026-12-30), shared by `hub/package.json` and
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a
   second UI version. The footer links to the root `CHANGELOG.md`.

@@ -14,6 +14,7 @@ import { generateDesign, createDesignDraft, designStudioReady, DesignStudioError
 import { inspectBuilders } from '../design-builders.js'
 import { MAX_THEME_UPLOAD, ThemeArchiveError, prepareThemeArchive, withThemeDownload } from '../theme-archives.js'
 import * as conversations from '../conversations.store.js'
+import { checkedTool } from '../tool-input.js'
 import { classify, isSensitive, isYoloTool, AUTHORITY_LEVELS, SENSITIVE_SET, SENSITIVE_TOOLS, localizeReason } from '../authority.js'
 // The backup-download capability token is minted here (`/backups/:id/token`).
 // Its import was missing, so the mint route 500'd for everyone — the
@@ -1459,13 +1460,18 @@ async function approveProposal(req, res, site, proposalId) {
 
 async function relayPanelAction(req, res, site, op, args, approved, { claimed = null, auditArgs = args } = {}) {
   let result
+  let attempted = false
   try {
-    result = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, op, args)
+    // Pending proposals may predate input validation. Preserve the exact
+    // stored arguments and never send an incomplete edit to WordPress.
+    const tool = claimed ? checkedTool(op, args) : op
+    attempted = true
+    result = await connector.callTool({ url: site.url, secret: site.secret, siteKey: site.site_key, hosting: site.hosting }, tool, args)
     if (result?.isError) throw new Error(result.content?.find((item) => item.type === 'text')?.text || req.t('sites.actionFailed'))
   } catch (e) {
     if (claimed) {
       const error = errorMessage(req.locale, e)
-      await proposals.recordOutcome(site.id, claimed.id, { ok: false, at: Date.now(), error, unconfirmed: !result?.isError })
+      await proposals.recordOutcome(site.id, claimed.id, { ok: false, at: Date.now(), error, unconfirmed: attempted && !result?.isError })
       await events.record({
         siteId: site.id, kind: 'action', severity: 'warning',
         ...i18nTitle('sites.events.approvedFailed', { op }, { op, proposalId: claimed.id, error }),
@@ -1513,8 +1519,8 @@ router.post('/sites/:id/actions', async (req, res, next) => {
     if (!site) return
     const { action, tool, args = {}, approved, proposalId } = req.body || {}
     if (proposalId && approved === true) return await approveProposal(req, res, site, proposalId)
-    const op = tool || action
-    if (!op) return res.status(400).json({ message: req.t('sites.actionRequired') })
+    if (!tool && !action) return res.status(400).json({ message: req.t('sites.actionRequired') })
+    const op = checkedTool(tool || action, args)
     // isSensitive rather than the name-only Set: job_start is one tool covering
     // seven jobs, and update_apply / backup_restore are sensitive while a scan
     // is not. A name-only check let the dangerous two through as merely
