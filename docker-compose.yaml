@@ -37,6 +37,8 @@ services:
       context: .
       dockerfile: server/Dockerfile
     restart: unless-stopped
+    # Reaps health checks that timed out. Without it each one stays in the process table.
+    init: true
     environment:
       # Coolify: give the واسط API its own public domain, routed to port 8787.
       # (Health at <server-domain>/health, API under <server-domain>/v1.)
