@@ -21,7 +21,7 @@ test('OAuth consent requires explicit confirmation and returns to the registered
   await expect(page.getByText('Claude Test')).toBeVisible()
   await expect(page.getByText('https://client.example/callback',{exact:true})).toBeVisible()
   expect(approved).toBe(null)
-  await page.getByRole('button',{name:'Authorize connection'}).click()
+  await page.getByRole('button',{name:'تأیید اتصال'}).click()
   await expect(page).toHaveURL('https://client.example/callback?code=one-time')
   expect(approved).toBe(true)
 })

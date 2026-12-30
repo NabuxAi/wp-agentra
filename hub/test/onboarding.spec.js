@@ -22,21 +22,21 @@ async function setup(page, lang = 'en') {
 
 test('a subfolder must be confirmed before a normalized address is created', async ({ page }) => {
   const created = await setup(page)
-  await page.getByRole('textbox', { name: /^Site address/ }).fill(' alowp.ir/baneh/wp-admin/ ')
-  await page.getByRole('button', { name: 'Check WordPress address' }).click()
-  await expect(page.getByText('WordPress found in a subfolder', { exact: true })).toBeVisible()
-  const create = page.getByRole('button', { name: 'Create connection key' })
+  await page.getByRole('textbox', { name: /^آدرس سایت/ }).fill(' alowp.ir/baneh/wp-admin/ ')
+  await page.getByRole('button', { name: 'بررسی آدرس وردپرس' }).click()
+  await expect(page.getByText('وردپرس در ساب‌فولدر شناسایی شد', { exact: true })).toBeVisible()
+  const create = page.getByRole('button', { name: 'ساخت کلید اتصال' })
   await expect(create).toBeDisabled()
   expect(created).toHaveLength(0)
   await page.getByRole('checkbox').check()
   await create.click()
-  await expect(page.getByRole('heading', { name: 'Pair the connector' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'جفت‌سازی کانکتور' })).toBeVisible()
   expect(created).toEqual([{ name: 'https://alowp.ir/baneh' }])
 })
 
 test('editing an address clears both the detection and its confirmation', async ({ page }) => {
   const created = await setup(page)
-  const input = page.getByRole('textbox', { name: /^Site address/ })
+  const input = page.getByRole('textbox', { name: /^آدرس سایت/ })
   await input.fill('alowp.ir/baneh')
   await input.press('Tab')
   await page.getByRole('checkbox').check()
@@ -49,8 +49,8 @@ test('editing an address clears both the detection and its confirmation', async 
 test('a failed check shows an actionable error without creating a site', async ({ page }) => {
   const created = await setup(page)
   await page.route('**/api/sites/discover', (route) => route.fulfill({ status: 422, json: { message: 'Include the WordPress installation folder and try again.' } }))
-  await page.getByRole('textbox', { name: /^Site address/ }).fill('example.com')
-  await page.getByRole('button', { name: 'Check WordPress address' }).click()
+  await page.getByRole('textbox', { name: /^آدرس سایت/ }).fill('example.com')
+  await page.getByRole('button', { name: 'بررسی آدرس وردپرس' }).click()
   await expect(page.getByRole('alert')).toContainText('installation folder')
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   expect(created).toHaveLength(0)
@@ -72,19 +72,19 @@ test('an existing test site can be approved from WordPress', async ({ page }) =>
     expect(route.request().postDataJSON()).toEqual({ url: 'https://clashroyale.ir' })
     return route.fulfill({ json: { siteId: 'clashroyale-ir', code: 'dwp_join_test', expiresAt: Date.now() + 60_000 } })
   })
-  await page.getByRole('textbox', { name: /^Site address/ }).fill('clashroyale.ir')
-  await page.getByRole('button', { name: 'Check WordPress address' }).click()
+  await page.getByRole('textbox', { name: /^آدرس سایت/ }).fill('clashroyale.ir')
+  await page.getByRole('button', { name: 'بررسی آدرس وردپرس' }).click()
   await page.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Create connection key' }).click()
-  await page.getByRole('button', { name: 'Verify access from WordPress' }).click()
+  await page.getByRole('button', { name: 'ساخت کلید اتصال' }).click()
+  await page.getByRole('button', { name: 'تأیید دسترسی از وردپرس' }).click()
   await expect(page.getByText('dwp_join_test')).toBeVisible()
   await expect(page.getByText('tester@example.com')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Open the WordPress plugin settings' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'باز کردن تنظیمات افزونه در وردپرس' })).toHaveAttribute(
     'href', 'https://clashroyale.ir/wp-admin/tools.php?page=claude-bridge#cb-wordpress-access',
   )
-  const check = page.getByRole('button', { name: 'Check WordPress approval' })
+  const check = page.getByRole('button', { name: 'بررسی تأیید وردپرس' })
   await check.click()
-  await expect(page.getByRole('alert')).toContainText('has not approved access yet')
+  await expect(page.getByRole('alert')).toContainText('هنوز دسترسی را تأیید نکرده است')
   approved = true
   await check.click()
   await expect(page).toHaveURL(/\/site\/clashroyale-ir/)
@@ -93,12 +93,12 @@ test('an existing test site can be approved from WordPress', async ({ page }) =>
 test('a subdomain is shown and requires its own explicit confirmation', async ({ page }) => {
   await setup(page)
   await page.route('**/api/sites/discover', (route) => route.fulfill({ json: { siteUrl: 'https://blog.example.co.uk', hostname: 'blog.example.co.uk', path: '/', subdomain: 'blog', kind: 'subdomain', connectorDetected: false } }))
-  await page.getByRole('textbox', { name: /^Site address/ }).fill('blog.example.co.uk')
-  await page.getByRole('button', { name: 'Check WordPress address' }).click()
-  await expect(page.getByText('WordPress found on a subdomain', { exact: true })).toBeVisible()
+  await page.getByRole('textbox', { name: /^آدرس سایت/ }).fill('blog.example.co.uk')
+  await page.getByRole('button', { name: 'بررسی آدرس وردپرس' }).click()
+  await expect(page.getByText('وردپرس روی ساب‌دامین شناسایی شد', { exact: true })).toBeVisible()
   await expect(page.getByText('blog.example.co.uk', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Create connection key' })).toBeDisabled()
-  await expect(page.getByText(/connector is not visible/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ساخت کلید اتصال' })).toBeDisabled()
+  await expect(page.getByText(/افزونهٔ کانکتور هنوز در API دیده نمی‌شود/)).toBeVisible()
 })
 
 test('a late response for an edited address cannot restore its old location', async ({ page }) => {
@@ -112,7 +112,7 @@ test('a late response for an edited address cannot restore its old location', as
     }
     return route.fulfill({ json: { siteUrl: 'https://new.example.com/shop', hostname: 'new.example.com', path: '/shop', kind: 'subdomain-subfolder', connectorDetected: true } })
   })
-  const input = page.getByRole('textbox', { name: /^Site address/ })
+  const input = page.getByRole('textbox', { name: /^آدرس سایت/ })
   await input.fill('old.example.com')
   await input.press('Tab')
   await expect(page.getByRole('status')).toBeVisible()

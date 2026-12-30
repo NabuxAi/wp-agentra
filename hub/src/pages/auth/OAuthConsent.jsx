@@ -6,11 +6,15 @@ import { t } from '../../lib/i18n.js'
 import { Button } from '../../components/index.js'
 export default function OAuthConsent() {
   const [params]=useSearchParams(), id=params.get('request')||''
+  return <ConsentRequest key={id} id={id} />
+}
+
+function ConsentRequest({ id }) {
   const {user}=useAuth()
-  const [request,setRequest]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [request,setRequest]=useState(null),[error,setError]=useState(id ? '' : t('accountSecurity.mcp.oauthInvalid')),[busy,setBusy]=useState(false)
   useEffect(()=>{
     let alive=true
-    if(!id){setError(t('accountSecurity.mcp.oauthInvalid'));return}
+    if(!id)return
     mcpOAuth.consent(id).then(r=>alive&&setRequest(r)).catch(()=>alive&&setError(t('accountSecurity.mcp.oauthInvalid')))
     return ()=>{alive=false}
   },[id])

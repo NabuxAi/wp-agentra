@@ -32,28 +32,28 @@ async function setup(page, role) {
 
 test('the connection check shows the site\'s own refusal reason', async ({ page }) => {
   await setup(page, 'admin')
-  await page.getByRole('button', { name: 'Check connection' }).click()
+  await page.getByRole('button', { name: 'بررسی اتصال' }).click()
   await expect(page.getByRole('alert')).toContainText('no longer matches this panel')
   // Issuing a key is the owner's; an admin does not get the button.
-  await expect(page.getByRole('button', { name: 'Issue a new key' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'ساخت کلید تازه' })).toHaveCount(0)
 })
 
 test('the owner issues a new key only after confirming, and sees it once', async ({ page }) => {
   const calls = await setup(page, 'owner')
-  await page.getByRole('button', { name: 'Issue a new key' }).click()
-  await expect(page.getByRole('dialog')).toContainText('stops working immediately')
-  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'ساخت کلید تازه' }).click()
+  await expect(page.getByRole('dialog')).toContainText('بلافاصله از کار می‌افتد')
+  await page.getByRole('button', { name: 'انصراف' }).click()
   expect(calls).not.toContain('POST /api/sites/shop/connection-key')
 
-  await page.getByRole('button', { name: 'Issue a new key' }).click()
-  await page.getByRole('button', { name: 'Issue new key' }).click()
+  await page.getByRole('button', { name: 'ساخت کلید تازه' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'ساخت کلید تازه' }).click()
   await expect(page.getByText(NEW_KEY)).toBeVisible()
-  await expect(page.getByText('This key is shown only now.')).toBeVisible()
+  await expect(page.getByText('این کلید فقط همین حالا نمایش داده می‌شود.')).toBeVisible()
   expect(calls).toContain('POST /api/sites/shop/connection-key')
 })
 
 test('a viewer does not see the connection key card', async ({ page }) => {
   await setup(page, 'viewer')
   await expect(page.getByRole('heading').first()).toBeVisible()
-  await expect(page.getByText('Connection key')).toHaveCount(0)
+  await expect(page.getByText('کلید اتصال')).toHaveCount(0)
 })

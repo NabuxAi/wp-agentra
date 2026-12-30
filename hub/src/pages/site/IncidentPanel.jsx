@@ -13,9 +13,12 @@ export default function IncidentPanel({ siteId }) {
     catch (e) { setError(e?.message || t('rescue.incident.unreachable')) }
   }, [siteId])
   useEffect(() => {
-    refresh()
+    const initial = setTimeout(refresh, 0)
     const id = setInterval(refresh, 5000)
-    return () => clearInterval(id)
+    return () => {
+      clearTimeout(initial)
+      clearInterval(id)
+    }
   }, [refresh])
   async function start() {
     if (!window.confirm(t('rescue.incident.confirm'))) return

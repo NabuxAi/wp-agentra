@@ -29,7 +29,7 @@ test('an invitee who already has an account is sent to sign in, never to registe
   await setup(page, { hasAccount: true })
   await page.goto(`/invite?token=${TOKEN}`)
   await expect(page.getByText('bodogame.com')).toBeVisible()
-  await page.getByRole('button', { name: 'Sign in to accept' }).click()
+  await page.getByRole('button', { name: 'ورود و پذیرش دعوت' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.locator('input[type=email]')).toHaveValue('invitee@example.com')
 })
@@ -38,13 +38,13 @@ test('an old register link for an existing account goes to the invite page inste
   await setup(page, { hasAccount: true })
   await page.goto(`/register?invite=${TOKEN}&email=invitee%40example.com`)
   await expect(page).toHaveURL(new RegExp(`/invite\\?token=${TOKEN}`))
-  await expect(page.getByRole('button', { name: 'Sign in to accept' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ورود و پذیرش دعوت' })).toBeVisible()
 })
 
 test('a new invitee is sent to register with the token and address', async ({ page }) => {
   await setup(page, { hasAccount: false })
   await page.goto(`/invite?token=${TOKEN}`)
-  await page.getByRole('button', { name: 'Create an account and join' }).click()
+  await page.getByRole('button', { name: 'ساخت حساب و پیوستن' }).click()
   await expect(page).toHaveURL(new RegExp(`/register\\?invite=${TOKEN}&email=invitee%40example.com`))
   await expect(page.locator('input[type=email]')).toHaveValue('invitee@example.com')
 })
@@ -52,14 +52,14 @@ test('a new invitee is sent to register with the token and address', async ({ pa
 test('signed in, the invitation is accepted on the spot and opens the site', async ({ page }) => {
   const calls = await setup(page, { hasAccount: true, signedIn: true })
   await page.goto(`/invite?token=${TOKEN}`)
-  await page.getByRole('button', { name: 'Accept invitation' }).click()
-  await expect(page.getByText('You\'re now a member of bodogame.com.')).toBeVisible()
+  await page.getByRole('button', { name: 'پذیرش دعوت' }).click()
+  await expect(page.getByText('اکنون عضو bodogame.com هستید.')).toBeVisible()
   expect(calls).toContain('/api/team/invitations/accept')
-  await expect(page.getByRole('button', { name: 'Open the site' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'باز کردن سایت' })).toBeVisible()
 })
 
 test('a spent or expired link says so plainly', async ({ page }) => {
   await setup(page, { hasAccount: false, state: { state: 'gone' } })
   await page.goto(`/invite?token=${TOKEN}`)
-  await expect(page.getByText(/expired, been used, or been revoked/)).toBeVisible()
+  await expect(page.getByText(/منقضی، استفاده یا لغو شده/)).toBeVisible()
 })
