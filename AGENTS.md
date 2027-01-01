@@ -43,7 +43,15 @@ AI/MCP client --------------------------------> WordPress plugin directly
      Connector Mode.
    - PHP 7.4+ / WordPress 5.6+ target.
    - Version at baseline: `3.7.4`.
-   - Release source `3.9.13` (2026-12-30) checks temporary directories per
+   - Release source `3.10.0` (2027-01-01) adds the HTML page cache (section
+     "HTML PAGE CACHE"). Rules to keep: an unknown personal cookie bypasses; a
+     response with an unlisted Set-Cookie, `no-store` or no closing `</html>` is
+     not saved; monitors, update health gates and WordPress loopbacks always see
+     the live site; only `purged-at` and `.purged` decide freshness; another page
+     cache is never replaced; `wp-config.php` is never copied into the web root.
+     A new tool that changes public pages without a WordPress hook belongs in
+     `cb_cache_after_tool`. Covered by `scripts/test-page-cache.php`.
+   - Earlier, `3.9.13` (2026-12-30) checks temporary directories per
      target, with an exclusive 0700 stage outside public roots, a device check
      and a hard-link mount probe. If configured, only the chosen path is used. With
      no setting, the plugin can use PHP temp, WP_TEMP_DIR or a safe location
@@ -64,7 +72,9 @@ AI/MCP client --------------------------------> WordPress plugin directly
      the 2026-09-29 smart-design wave (seven Gutenberg block / Elementor
      tools, `3.9.0`) and the 2026-09-28 transactional safe-update pipeline
      (P0.4).
-   - 154 advertised tools: 17 initial tools, 79 generated CRUD tools, and 58
+   - 157 advertised tools: 17 initial tools, 79 generated CRUD tools, and 61
+     (`3.10.0` adds `page_cache_status`, `page_cache_set`, `page_cache_purge`;
+     the older notes follow)
      (`3.9.9` adds `request_upload`: a one-time, 15-minute upload URL on the
      site for a plugin or theme ZIP, verified by size and SHA-256;
      `install_plugin` / `install_theme` take its `upload_id`; the public
@@ -1621,7 +1631,7 @@ unreachable, so a throwaway stack was used):
 
 ### Platform release versions (2026-11-02)
 
-- Current platform version: **0.16.1** (content reads and file editing, 2026-12-30), shared by `hub/package.json` and
+- Current platform version: **0.17.0** (HTML page cache, 2027-01-01), shared by `hub/package.json` and
   `server/package.json` and their lockfile root entries. `PanelFrame.jsx` imports
   the hub package version for the visible sidebar footer; do not hardcode a
   second UI version. The footer links to the root `CHANGELOG.md`.

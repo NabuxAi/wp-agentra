@@ -60,6 +60,7 @@ export const READ_TOOLS = Object.freeze([
   'conflict_scan',
   'job_status',
   'preview_url',
+  'page_cache_status',
   'render_page',
   'render_blocks',
   'screenshot',
@@ -79,6 +80,7 @@ export const MUTATING_TOOLS = Object.freeze([
   'backup_policy_set',
   'backup_prune',
   'flush_cache',
+  'page_cache_purge',
   'perf_clean_transients',
   'set_plugin_state',
   'set_update_policy',
@@ -130,6 +132,9 @@ export const SENSITIVE_TOOLS = Object.freeze([
   // the policy is `edit_file`'s — a human decides, every time, at every level.
   'append_blocks',
   'elementor_section_append',
+  // Writes a drop-in that runs before WordPress and WP_CACHE in wp-config.php.
+  // It checks the front page and undoes itself, but a person decides.
+  'page_cache_set',
 ])
 
 const READ = new Set(READ_TOOLS)

@@ -417,7 +417,11 @@ export const setUpdatePolicy = (id, patch = {}) => {
   })
 }
 
-export const runAction = (id, action) => delay({ ok: true, action, requiresApproval: false })
+const demoPageCache = { ok: true, state: 'on', blocked_by: null, blocked_name: null, ttl_minutes: 60, pages: 214, bytes: 31457280, refreshed_at: Math.floor(Date.now() / 1000) - 1260, last_skip: null, woocommerce: true }
+export const runAction = (id, action) => delay({
+  ok: true, action, requiresApproval: false,
+  ...(action.startsWith('page_cache_') ? { result: { content: [{ type: 'text', text: JSON.stringify(demoPageCache) }] } } : {}),
+})
 // The demo answer mirrors the real one's shape and its limits: a briefing built
 // only from readings, an explicit note that free conversation is off without a
 // model, and the list of things nobody is measuring. A demo that answers

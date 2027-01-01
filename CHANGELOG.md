@@ -1,3 +1,10 @@
+## 3.10.0 - HTML page cache
+
+- Serve saved HTML to visitors with no login, cart or session cookie, from a drop-in that runs before the database, plugins and theme.
+- Refresh at once after content, price, stock status, menu, theme and plugin changes. An order that only changes a stock count refreshes that product's page.
+- Refuse to run beside another page cache, a currency switcher or IP-based customer location. Turning it on tests the front page and undoes itself if the page stops answering.
+- New tools: `page_cache_status`, `page_cache_set` (needs approval) and `page_cache_purge`.
+
 ## 3.9.13 - Private file staging and content reads
 
 - Backed-up edits and restores can find private space on the target mount when PHP temp is elsewhere. An explicit host or administrator setting stays in force.
@@ -14,6 +21,13 @@
 نسخهٔ پلتفرم شامل پنل کاربری (`hub`) و سرور واسط (`server`) است.
 نسخهٔ افزونهٔ WordPress جداگانه و از `CB_VERSION` در فایل افزونه خوانده می‌شود.
 شمارهٔ نسخهٔ پنل در پایین منوی کناری نمایش داده می‌شود و به همین گزارش لینک دارد.
+
+## [0.17.0] - 2027-01-01
+
+- بخش «صفحه‌های HTML ذخیره‌شده» به صفحهٔ سرعت هر سایت اضافه شد. بازدیدکننده‌ای که وارد حساب نشده و سبدش خالی است، نسخهٔ آمادهٔ صفحه را می‌گیرد. مشتری واردشده، سبد خرید، پرداخت و حساب کاربری همیشه صفحهٔ زنده را می‌بینند.
+- با تغییر محصول، قیمت، وضعیت موجودی، نوشته، منو، قالب یا افزونه، صفحه‌های ذخیره‌شده همان لحظه تازه می‌شوند.
+- اگر کش صفحهٔ دیگری روی سایت فعال باشد یا قیمت‌ها برای هر بازدیدکننده فرق کند، این قابلیت روشن نمی‌شود و دلیلش را می‌نویسد.
+- برای استفاده، افزونهٔ DigiWP Ai Bridge را به نسخهٔ ۳.۱۰.۰ یا جدیدتر به‌روز کنید.
 
 ## [0.16.1] - 2026-12-30
 
