@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.10.0
+ * Version: 3.10.1
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.10.0' );
+define( 'CB_VERSION', '3.10.1' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -744,7 +744,34 @@ function cb_cache_dropin_config( $ttl ) {
 		'ttl'     => 60 * max( 5, min( 600, (int) $ttl ) ),
 		'skip'    => array_values( array_unique( $skip ) ),
 		'cookies' => array_values( array_filter( array_map( 'strval', (array) apply_filters( 'digiwp_cache_bypass_cookies', array() ) ) ) ),
+		// Cookies this site sets on every page from its address alone.
+		'harmless' => array_values( array_filter( array_map( 'strval', (array) apply_filters( 'digiwp_cache_harmless_cookies', array() ) ) ) ),
+		'vary'    => cb_cache_vary_rule(),
 	);
+}
+
+/**
+ * A site that shows each country its own currency needs one saved page per
+ * currency. The site describes its own rule through `digiwp_cache_vary`:
+ *
+ *   'values'  => every possible answer, for example OMR, AED, USD
+ *   'cookie'  => cookie holding the visitor's own choice; it wins
+ *   'header'  => $_SERVER key used without that choice, for example HTTP_CF_IPCOUNTRY
+ *   'map'     => header value => answer
+ *   'default' => answer for any other header value
+ *
+ * Null without a rule. False for an incomplete one, which switches the cache off:
+ * half a rule would show one country's prices to another.
+ */
+function cb_cache_vary_rule() {
+	$r = apply_filters( 'digiwp_cache_vary', null );
+	if ( null === $r ) { return null; }
+	if ( ! is_array( $r ) || empty( $r['values'] ) || empty( $r['cookie'] ) || empty( $r['header'] ) || empty( $r['default'] ) ) { return false; }
+	$values = array_values( array_unique( array_map( 'strtoupper', array_map( 'strval', (array) $r['values'] ) ) ) );
+	$map    = array_change_key_case( array_map( 'strtoupper', array_map( 'strval', isset( $r['map'] ) ? (array) $r['map'] : array() ) ), CASE_UPPER );
+	$all    = array_merge( $map, array( strtoupper( (string) $r['default'] ) ) );
+	if ( count( $values ) > 30 || array_diff( $all, $values ) ) { return false; }
+	return array( 'values' => $values, 'cookie' => (string) $r['cookie'], 'header' => (string) $r['header'], 'map' => $map, 'default' => strtoupper( (string) $r['default'] ) );
 }
 
 function cb_cache_dropin_code( $ttl ) {
@@ -793,15 +820,31 @@ function digiwp_pc_request( $c, $server, $cookies ) {
 		$tagged = true;
 	}
 	$https  = ( ! empty( $server['HTTPS'] ) && 'off' !== strtolower( $server['HTTPS'] ) ) || ( isset( $server['HTTP_X_FORWARDED_PROTO'] ) && 'https' === strtolower( $server['HTTP_X_FORWARDED_PROTO'] ) );
+	$vary   = digiwp_pc_variant( $c, $server, $cookies );
+	if ( null === $vary ) { return 'variant'; }
 	$mobile = (bool) preg_match( '~Mobile|Android|Silk/|Kindle|BlackBerry|Opera Mini|Opera Mobi~', $ua );
 	return array(
-		'key'    => md5( ( $https ? 'https' : 'http' ) . '|' . $host . '|' . ( $mobile ? 'm' : 'd' ) . '|' . $path ),
+		'key'    => md5( ( $https ? 'https' : 'http' ) . '|' . $host . '|' . ( $mobile ? 'm' : 'd' ) . '|' . $path . $vary ),
+		'vary'   => ltrim( $vary, '|' ),
 		'url'    => ( $https ? 'https' : 'http' ) . '://' . $host . $uri[0],
 		'path'   => $path,
 		'mobile' => $mobile,
 		'store'  => 'GET' === $method && ! $tagged,
 		'head'   => 'HEAD' === $method,
 	);
+}
+
+/** Which version of the page this visitor gets: '', or '|OMR'. Null when it cannot be told. */
+function digiwp_pc_variant( $c, $server, $cookies ) {
+	$v = $c['vary'];
+	if ( null === $v ) { return ''; }
+	if ( ! is_array( $v ) ) { return null; }
+	$own = isset( $cookies[ $v['cookie'] ] ) && is_string( $cookies[ $v['cookie'] ] ) ? strtoupper( $cookies[ $v['cookie'] ] ) : '';
+	if ( in_array( $own, $v['values'], true ) ) { return '|' . $own; }
+	$from = strtoupper( isset( $server[ $v['header'] ] ) ? $server[ $v['header'] ] : '' );
+	// Without the header the site guesses in its own way. Let it.
+	if ( '' === $from || '' !== $own ) { return null; }
+	return '|' . ( isset( $v['map'][ $from ] ) ? $v['map'][ $from ] : $v['default'] );
 }
 
 /** Cookies that mean this visitor's page may differ from everybody else's. */
@@ -812,8 +855,8 @@ function digiwp_pc_cookie_matters( $c, $name ) {
 }
 
 /** Cookies a response may set without the page being personal. */
-function digiwp_pc_cookie_harmless( $name ) {
-	return in_array( $name, array( 'wordpress_test_cookie', 'pll_language', 'wp-wpml_current_language' ), true );
+function digiwp_pc_cookie_harmless( $c, $name ) {
+	return in_array( $name, array_merge( array( 'wordpress_test_cookie', 'pll_language', 'wp-wpml_current_language' ), $c['harmless'] ), true );
 }
 
 function digiwp_pc_file( $c, $key ) {
@@ -910,7 +953,7 @@ function digiwp_pc_refusal( $c, $html, $status, $headers ) {
 		if ( 'cache-control' === $name && preg_match( '~no-store|private~i', $value ) ) { return 'no-store'; }
 		if ( 'set-cookie' === $name ) {
 			$cookie = trim( substr( $value, 0, (int) strpos( $value . '=', '=' ) ) );
-			if ( ! digiwp_pc_cookie_harmless( $cookie ) ) { return 'cookie:' . substr( preg_replace( '~[^A-Za-z0-9_.-]~', '', $cookie ), 0, 60 ); }
+			if ( ! digiwp_pc_cookie_harmless( $c, $cookie ) ) { return 'cookie:' . substr( preg_replace( '~[^A-Za-z0-9_.-]~', '', $cookie ), 0, 60 ); }
 		}
 	}
 	if ( 0 !== strpos( $type, 'text/html' ) ) { return '-'; }
@@ -939,7 +982,7 @@ function digiwp_pc_store( $html ) {
 		if ( ! preg_match( '~^(set-cookie|date|content-length|transfer-encoding|connection|cache-control|expires|pragma|etag|last-modified|x-digiwp-cache|x-powered-by)\s*:~i', $line ) ) { $keep[] = $line; }
 	}
 	$meta = json_encode( array(
-		'created' => $r['started'], 'url' => $r['url'], 'mobile' => $r['mobile'],
+		'created' => $r['started'], 'url' => $r['url'], 'mobile' => $r['mobile'], 'vary' => $r['vary'],
 		'etag' => md5( $html ), 'size' => strlen( $html ), 'headers' => $keep,
 	) );
 	$dir = dirname( $file );
@@ -1265,12 +1308,18 @@ function cb_cache_purge_url( $url ) {
 	$host = is_array( $u ) && isset( $u['host'] ) ? strtolower( $u['host'] . ( isset( $u['port'] ) ? ':' . $u['port'] : '' ) ) : '';
 	if ( $host !== $c['host'] ) { return false; }
 	if ( ! $s['enabled'] ) { return true; }
-	$path = rawurldecode( isset( $u['path'] ) ? $u['path'] : '/' );
-	foreach ( array_unique( array( $path, untrailingslashit( $path ), trailingslashit( $path ) ) ) as $p ) {
+	// A site with one address per language adds the other addresses here.
+	$paths = array();
+	foreach ( array_merge( array( $url ), (array) apply_filters( 'digiwp_cache_same_page_urls', array(), $url ) ) as $same ) {
+		$path  = rawurldecode( (string) wp_parse_url( (string) $same, PHP_URL_PATH ) );
+		$paths = array_merge( $paths, array( $path, untrailingslashit( $path ), trailingslashit( $path ) ) );
+	}
+	$versions = $c['vary'] ? $c['vary']['values'] : array( '' );
+	foreach ( array_unique( $paths ) as $p ) {
 		if ( '' === $p ) { continue; }
-		foreach ( array( 'https', 'http' ) as $scheme ) {
-			foreach ( array( 'm', 'd' ) as $device ) {
-				$key = md5( $scheme . '|' . $host . '|' . $device . '|' . $p );
+		foreach ( array( 'https|' . $host . '|m|', 'https|' . $host . '|d|', 'http|' . $host . '|m|', 'http|' . $host . '|d|' ) as $kind ) {
+			foreach ( $versions as $version ) {
+				$key = md5( $kind . $p . ( '' === $version ? '' : '|' . $version ) );
 				$dir = $c['dir'] . '/' . substr( $key, 0, 2 );
 				// The mark also stops a page that is being rendered right now.
 				if ( is_dir( $dir ) || wp_mkdir_p( $dir ) ) { @file_put_contents( $dir . '/' . $key . '.purged', sprintf( '%.6F', microtime( true ) ), LOCK_EX ); }
@@ -1290,21 +1339,25 @@ function cb_cache_warm_run() {
 	$stamp = (float) @file_get_contents( cb_cache_dir() . '/purged-at' );
 	$files = cb_cache_files();
 	arsort( $files );
-	$jobs = array( home_url( '/' ) . '|0' => array( home_url( '/' ), false ) );
+	$rule = cb_cache_vary_rule();
+	$jobs = null !== $rule ? array() : array( home_url( '/' ) . '|0|' => array( home_url( '/' ), false, '' ) );
 	foreach ( array_slice( $files, 0, 200, true ) as $f => $at ) {
 		if ( count( $jobs ) >= 30 ) { break; }
 		$h    = @fopen( $f, 'r' );
 		$meta = $h ? json_decode( (string) fgets( $h, 65536 ), true ) : null;
 		if ( $h ) { fclose( $h ); }
 		if ( is_array( $meta ) && ! empty( $meta['url'] ) && $meta['created'] <= $stamp ) {
-			$jobs[ $meta['url'] . '|' . (int) $meta['mobile'] ] = array( $meta['url'], (bool) $meta['mobile'] );
+			$version = isset( $meta['vary'] ) ? (string) $meta['vary'] : '';
+			$jobs[ $meta['url'] . '|' . (int) $meta['mobile'] . '|' . $version ] = array( $meta['url'], (bool) $meta['mobile'], $version );
 		}
 	}
 	$until = microtime( true ) + 25;
 	foreach ( $jobs as $job ) {
 		if ( microtime( true ) > $until ) { break; }
+		if ( '' !== $job[2] && ! $rule ) { continue; }
 		wp_remote_get( $job[0], array(
 			'timeout' => 15, 'redirection' => 0,
+			'headers' => '' !== $job[2] ? array( 'Cookie' => $rule['cookie'] . '=' . $job[2] ) : array(),
 			'user-agent' => $job[1] ? str_replace( 'compatible;', 'Android; Mobile; compatible;', CB_CACHE_WARM_UA ) : CB_CACHE_WARM_UA,
 			'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
 		) );
