@@ -12,7 +12,7 @@ $GLOBALS['opts'] = array( 'cb_page_cache' => array( 'enabled' => true, 'ttl' => 
 $GLOBALS['is']   = array();
 function add_action( ...$a ) {}
 function add_filter( ...$a ) {}
-function apply_filters( $tag, $value ) { return $value; }
+function apply_filters( $tag, $value ) { return array_key_exists( $tag, $GLOBALS['filters'] ?? array() ) ? $GLOBALS['filters'][ $tag ] : $value; }
 function get_option( $k, $d = false ) { return $GLOBALS['opts'][ $k ] ?? $d; }
 function home_url( $p = '' ) { return 'https://shop.test' . $p; }
 function wp_parse_url( $u, $part = -1 ) { return parse_url( $u, $part ); }
@@ -97,6 +97,29 @@ $began = microtime( true );
 usleep( 2000 );
 check( cb_cache_stamp() && digiwp_pc_purged_at( $c, $ask( array( 'REQUEST_URI' => '/' ) )['key'] ) > $began, 'one stamp makes every older page out of date' );
 check( digiwp_pc_lock( $file ) && ! digiwp_pc_lock( $file ), 'one request rebuilds an expired page' );
+
+// One saved page per currency, for a shop that prices by country.
+$rule = array( 'values' => array( 'OMR', 'AED', 'USD' ), 'cookie' => 'shop_currency', 'header' => 'HTTP_CF_IPCOUNTRY', 'map' => array( 'OM' => 'OMR', 'AE' => 'AED' ), 'default' => 'USD' );
+$GLOBALS['filters'] = array( 'digiwp_cache_vary' => $rule, 'digiwp_cache_harmless_cookies' => array( 'shop_lang' ), 'digiwp_cache_same_page_urls' => array( 'https://shop.test/ar/product/tea/' ) );
+$plain = $ask()['key'];
+$c     = cb_cache_dropin_config( 60 );
+$from  = function ( $country, $cookies = array(), $uri = '/product/tea/' ) use ( &$c, $guest ) { return digiwp_pc_request( $c, array_merge( $guest, array( 'HTTP_CF_IPCOUNTRY' => $country, 'REQUEST_URI' => $uri ) ), $cookies ); };
+check( 3 === count( array_unique( array( $from( 'OM' )['key'], $from( 'AE' )['key'], $from( 'FR' )['key'] ) ) ) && $from( 'FR' )['key'] === $from( 'US' )['key'], 'each currency has its own page, shared by its countries' );
+check( $from( 'FR', array( 'shop_currency' => 'omr' ) )['key'] === $from( 'OM' )['key'], 'the currency a visitor chose wins over the country' );
+check( 'variant' === $from( '' ) && 'variant' === $from( 'OM', array( 'shop_currency' => 'XXX' ) ), 'an unknown currency gets the live page' );
+check( '' === digiwp_pc_refusal( $c, $html, 200, array( $type, 'Set-Cookie: shop_lang=en' ) ) && 0 === strpos( digiwp_pc_refusal( $c, $html, 200, array( $type, 'Set-Cookie: shop_currency=OMR' ) ), 'cookie:' ), 'only the cookie the site named is harmless' );
+cb_cache_purge_url( 'https://shop.test/product/tea/' );
+foreach ( array( 'OM', 'AE', 'FR' ) as $country ) {
+	check( digiwp_pc_purged_at( $c, $from( $country )['key'] ) > $began && is_file( substr( digiwp_pc_file( $c, $from( $country, array(), '/ar/product/tea/' )['key'] ), 0, -5 ) . '.purged' ), "a stock change drops the $country page in both languages" );
+}
+foreach ( array( array( 'default' => 'EUR' ), array( 'header' => '' ), array( 'map' => array( 'FR' => 'EUR' ) ) ) as $broken ) {
+	$GLOBALS['filters']['digiwp_cache_vary'] = array_merge( $rule, $broken );
+	$c = cb_cache_dropin_config( 60 );
+	check( 'variant' === $from( 'OM' ), 'an incomplete rule switches the cache off' );
+}
+$GLOBALS['filters'] = array();
+$c = cb_cache_dropin_config( 60 );
+check( $ask()['key'] === $plain, 'other sites keep their single page' );
 
 // wp-config.php.
 foreach ( array(

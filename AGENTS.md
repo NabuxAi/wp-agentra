@@ -50,7 +50,9 @@ AI/MCP client --------------------------------> WordPress plugin directly
      the live site; only `purged-at` and `.purged` decide freshness; another page
      cache is never replaced; `wp-config.php` is never copied into the web root.
      A new tool that changes public pages without a WordPress hook belongs in
-     `cb_cache_after_tool`. Covered by `scripts/test-page-cache.php`.
+     `cb_cache_after_tool`. `3.10.1` adds one page per currency through the
+     `digiwp_cache_vary` filter; a broken rule must bypass, never share a page.
+     Covered by `scripts/test-page-cache.php`.
    - Earlier, `3.9.13` (2026-12-30) checks temporary directories per
      target, with an exclusive 0700 stage outside public roots, a device check
      and a hard-link mount probe. If configured, only the chosen path is used. With

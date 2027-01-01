@@ -1,3 +1,8 @@
+## 3.10.1 - Page cache for shops that price by country
+
+- A site can describe its currency rule with the `digiwp_cache_vary` filter. The cache then keeps one page per currency and refreshes and rebuilds all of them. An incomplete rule switches the cache off.
+- `digiwp_cache_harmless_cookies` names cookies the site sets from the address alone, such as a language cookie. `digiwp_cache_same_page_urls` adds a page's addresses in other languages.
+
 ## 3.10.0 - HTML page cache
 
 - Serve saved HTML to visitors with no login, cart or session cookie, from a drop-in that runs before the database, plugins and theme.
