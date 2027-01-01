@@ -113,7 +113,7 @@ $own = "<?php\ndefine( 'WP_CACHE', true );\n";
 check( cb_cache_config_edit( $own, true ) === $own && cb_cache_config_edit( $own, false ) === $own, 'a WP_CACHE line the owner wrote is left alone' );
 check( null === cb_cache_config_edit( "<?php\nif (", true ) && null === cb_cache_config_edit( 'no php here', true ), 'a file that would not parse is refused' );
 file_put_contents( $root . '/wp-config.php', $own );
-check( cb_cache_replace_file( $root . '/wp-config.php', $own . "// x\n" ) && array( 'wp-config.php' ) === array_values( array_map( 'basename', array_filter( (array) glob( $root . '/{,.}*.php', GLOB_BRACE ), 'is_file' ) ) ), 'replacing wp-config.php leaves no copy behind' );
+check( cb_cache_replace_file( $root . '/wp-config.php', $own . "// x\n" ) && array( 'wp-config.php' ) === array_values( preg_grep( '~\.php$~', scandir( $root ) ) ), 'replacing wp-config.php leaves no copy behind' );
 
 cb_cache_sweep( true );
 check( array() === cb_cache_files() && array() === cb_cache_files( 'purged' ), 'switching off removes every saved page' );
