@@ -67,8 +67,60 @@
     "run": "Do it"
   },
   "risk": {
-    "safe": { "label": "Safe", "note": "Reversible, with no visual change" },
-    "careful": { "label": "Careful", "note": "Reversible, but changes behaviour" },
-    "manual": { "label": "Manual", "note": "Needs your decision or hosting access" }
+    "safe": {
+      "label": "Safe",
+      "note": "Reversible, with no visual change"
+    },
+    "careful": {
+      "label": "Careful",
+      "note": "Reversible, but changes behaviour"
+    },
+    "manual": {
+      "label": "Manual",
+      "note": "Needs your decision or hosting access"
+    }
+  },
+  "cache": {
+    "title": "Saved HTML pages",
+    "intro": "Visitors who are not signed in and have an empty cart receive a saved copy of each page, without waiting for WordPress. Signed-in customers, carts, checkout and accounts always get the live page.",
+    "loading": "Reading the state…",
+    "state": {
+      "on": "On",
+      "off": "Off",
+      "broken": "Needs attention"
+    },
+    "fresh": "A change to a product, price, stock status, post, menu or theme refreshes the saved pages at once.",
+    "pages": "Saved pages",
+    "size": "Size",
+    "age": "Longest age",
+    "minutes": "{n} minutes",
+    "hours": "{n} hours",
+    "refreshed": "Last refreshed",
+    "never": "Not yet",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "purge": "Refresh all now",
+    "cancel": "Cancel",
+    "working": "Working…",
+    "retry": "Try again",
+    "confirm": "This adds one file to wp-content and one line to wp-config.php, then tests the front page. If the page stops answering, both are put back.",
+    "confirmYes": "Yes, turn it on",
+    "broken": "The cache was turned on, but its file or setting is missing now. Turn it on again to repair it.",
+    "oldPlugin": "This needs version 3.10.0 or later of the DigiWP plugin on the site. Update the plugin, then return here.",
+    "blocked": {
+      "multisite": "WordPress multisite is not supported.",
+      "permalinks": "Choose a permalink structure other than “Plain” in the WordPress settings first.",
+      "other_cache": "Another page cache is in use on this site: {name}. Two caches show each other’s old pages. Keep that one, or turn it off and return here.",
+      "currency": "A currency switcher on this site shows different prices to different visitors, so one saved page cannot be right for everyone.",
+      "geolocation": "WooCommerce takes the customer’s location from their IP address, so prices can differ. Choose another default customer location in the WooCommerce settings first."
+    },
+    "skip": {
+      "title": "A page was not saved",
+      "cookie": "the site sets the cookie “{name}” on {url}, so that page may be personal",
+      "no-store": "{url} tells browsers not to keep it",
+      "donotcache": "a plugin or the theme asked not to save {url}",
+      "incomplete": "{url} was not complete",
+      "compressed": "a plugin had already compressed {url}"
+    }
   }
 }

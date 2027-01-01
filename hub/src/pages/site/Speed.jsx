@@ -6,6 +6,7 @@ import { Button, Input, Badge, SkeletonStats, SkeletonCard } from '../../compone
 import { t, digits, num, pct } from '../../lib/i18n.js'
 import { site as siteApi } from '../../lib/api.js'
 import { useTask } from '../../lib/tasks.jsx'
+import PageCache from './PageCache.jsx'
 
 /**
  * Speed — what makes a page slow, measured rather than guessed.
@@ -116,6 +117,8 @@ export default function Speed() {
         title={t('speed.title')}
         subtitle={t('speed.subtitle')}
       />
+
+      <PageCache siteId={siteId} />
 
       <div style={card}>
         <label style={label}>{t('speed.form.urlLabel')}</label>

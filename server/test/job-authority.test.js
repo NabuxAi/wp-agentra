@@ -73,3 +73,10 @@ test('classification of ordinary tools is unchanged by the args parameter', () =
   assert.equal(classify('db_query', { type: 'security_scan' }), 'sensitive')
   assert.equal(classify('site_info', { type: 'backup_restore' }), 'read')
 })
+
+test('turning the page cache on or off asks a person; reading and refreshing do not', () => {
+  // It writes a drop-in and wp-config.php, which run before WordPress itself.
+  assert.equal(classify('page_cache_set', { enabled: true }), 'sensitive')
+  assert.equal(classify('page_cache_purge'), 'mutating')
+  assert.equal(classify('page_cache_status'), 'read')
+})

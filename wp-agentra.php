@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Agentra
  * Description: Turns this WordPress site into a full self-hosted MCP server — edit theme AND plugin files, create plugins, activate themes/plugins, draft preview, cache flush, PLUS complete WordPress + WooCommerce control via a generic REST proxy. Connects to MCP clients via OAuth using WordPress's native, revocable Application Passwords, or a scoped static Bearer token sent in the Authorization header. Ships a cookbook of ready-to-paste recipes shown right on the WordPress Dashboard, and exposes several fallback connection modes (REST, admin-ajax, query-var; JSON or SSE) so it can still connect when a host or security layer blocks one path.
- * Version: 3.9.13
+ * Version: 3.10.0
  * Author: Account City
  * License: GPLv2 or later
  * Text Domain: wp-claude-bridge
@@ -19,7 +19,7 @@ if ( defined( 'CB_VERSION' ) ) {
 if ( ! defined( 'CB_PLUGIN_FILE' ) ) {
 	define( 'CB_PLUGIN_FILE', __FILE__ );
 }
-define( 'CB_VERSION', '3.9.13' );
+define( 'CB_VERSION', '3.10.0' );
 define( 'CB_TOKEN_OPTION', 'cb_mcp_token' ); // Legacy plaintext option.
 define( 'CB_TOKEN_HASH_OPTION', 'cb_mcp_token_sha256' );
 define( 'CB_SCOPE_OPTION', 'cb_mcp_token_scope' );
@@ -663,11 +663,734 @@ function cb_op_flush_cache() {
 		rocket_clean_domain();
 		$done[] = 'wp-rocket';
 	}
+	if ( cb_cache_settings()['enabled'] ) {
+		cb_cache_purge_all();
+		$done[] = 'html-page-cache';
+	}
 	if ( function_exists( 'opcache_reset' ) ) {
 		@opcache_reset();
 		$done[] = 'opcache';
 	}
 	return array( 'flushed' => $done );
+}
+
+/* ============================================================================
+ * HTML PAGE CACHE
+ * ----------------------------------------------------------------------------
+ * A visitor who is not signed in and has an empty cart sees the same HTML as
+ * every other such visitor, so it only has to be rendered once. The saved copy
+ * is served by wp-content/advanced-cache.php, which WordPress loads before the
+ * database, the plugins and the theme.
+ *
+ * What keeps it correct:
+ *  - a request with any cookie that could change the page is never served from
+ *    the cache and never stored;
+ *  - a response that sets a cookie, asks not to be stored, or is not a complete
+ *    200 HTML page is never stored;
+ *  - a change to content, prices, stock status, menus, theme or plugins makes
+ *    every older copy unusable at once, through one timestamp. Copies are then
+ *    rebuilt for the pages visitors had actually opened.
+ * ========================================================================== */
+
+define( 'CB_PAGE_CACHE_OPTION', 'cb_page_cache' );
+
+/** Settings: enabled, ttl (minutes), cron recency. */
+function cb_cache_settings() {
+	$s = get_option( CB_PAGE_CACHE_OPTION, array() );
+	$s = is_array( $s ) ? $s : array();
+	return array_merge( array( 'enabled' => false, 'ttl' => 60, 'warmed_at' => 0 ), $s );
+}
+
+function cb_cache_dir() {
+	return WP_CONTENT_DIR . '/cache/digiwp-html';
+}
+
+function cb_cache_dropin_path() {
+	return WP_CONTENT_DIR . '/advanced-cache.php';
+}
+
+/** True when the drop-in on disk was written by this plugin. */
+function cb_cache_dropin_is_ours() {
+	$p = cb_cache_dropin_path();
+	return is_file( $p ) && false !== strpos( (string) @file_get_contents( $p ), 'DIGIWP_PAGE_CACHE' );
+}
+
+/** True when the drop-in is byte for byte what this version would write. */
+function cb_cache_dropin_is_exact() {
+	$s = cb_cache_settings();
+	return is_file( cb_cache_dropin_path() ) && @file_get_contents( cb_cache_dropin_path() ) === cb_cache_dropin_code( (int) $s['ttl'] );
+}
+
+/** Values the drop-in needs before WordPress can answer questions. */
+function cb_cache_dropin_config( $ttl ) {
+	$home = wp_parse_url( home_url( '/' ) );
+	$skip = array();
+	if ( function_exists( 'wc_get_page_id' ) ) {
+		foreach ( array( 'cart', 'checkout', 'myaccount' ) as $page ) {
+			$id   = (int) wc_get_page_id( $page );
+			$path = $id > 0 ? (string) wp_parse_url( (string) get_permalink( $id ), PHP_URL_PATH ) : '';
+			$path = rtrim( rawurldecode( $path ), '/' );
+			// A page set as the front page has the path "/": matching it as a
+			// prefix would switch the whole site off.
+			if ( '' !== $path && rtrim( isset( $home['path'] ) ? rawurldecode( $home['path'] ) : '', '/' ) !== $path ) {
+				$skip[] = $path;
+			}
+		}
+	}
+	return array(
+		'dir'     => cb_cache_dir(),
+		'plugin'  => CB_PLUGIN_FILE,
+		'host'    => strtolower( $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' ) ),
+		'ttl'     => 60 * max( 5, min( 600, (int) $ttl ) ),
+		'skip'    => array_values( array_unique( $skip ) ),
+		'cookies' => array_values( array_filter( array_map( 'strval', (array) apply_filters( 'digiwp_cache_bypass_cookies', array() ) ) ) ),
+	);
+}
+
+function cb_cache_dropin_code( $ttl ) {
+	$code = <<<'DROPIN'
+<?php
+/**
+ * DigiWP HTML page cache. Written by the plugin; changes here are overwritten.
+ * Turn it off from the site's Speed page or by deactivating the plugin.
+ */
+defined( 'ABSPATH' ) || exit;
+define( 'DIGIWP_PAGE_CACHE', '__VERSION__' );
+$GLOBALS['digiwp_pc'] = __CONFIG__;
+digiwp_pc_start();
+
+/** The request as a cache key, or the reason it must not touch the cache. */
+function digiwp_pc_request( $c, $server, $cookies ) {
+	$method = isset( $server['REQUEST_METHOD'] ) ? $server['REQUEST_METHOD'] : '';
+	if ( 'GET' !== $method && 'HEAD' !== $method ) { return 'method'; }
+	if ( ! empty( $server['HTTP_AUTHORIZATION'] ) || ! empty( $server['REDIRECT_HTTP_AUTHORIZATION'] ) || isset( $server['PHP_AUTH_USER'] ) ) { return 'auth'; }
+	$host = strtolower( isset( $server['HTTP_HOST'] ) ? $server['HTTP_HOST'] : '' );
+	if ( $host !== $c['host'] ) { return 'host'; }
+	$forwarded = strtolower( isset( $server['HTTP_X_FORWARDED_HOST'] ) ? $server['HTTP_X_FORWARDED_HOST'] : '' );
+	if ( '' !== $forwarded && $forwarded !== $host ) { return 'host'; }
+	// Uptime checks, update health gates and WordPress loopbacks must see the
+	// real site. A saved page would report a dead database as healthy.
+	$ua = isset( $server['HTTP_USER_AGENT'] ) ? $server['HTTP_USER_AGENT'] : '';
+	if ( preg_match( '~^(WordPress/|Digi[W]P|WP[A]gentra)~i', $ua ) ) { return 'monitor'; }
+	foreach ( array_keys( $cookies ) as $name ) {
+		if ( digiwp_pc_cookie_matters( $c, (string) $name ) ) { return 'visitor'; }
+	}
+	$uri   = explode( '?', isset( $server['REQUEST_URI'] ) ? $server['REQUEST_URI'] : '', 2 );
+	$path  = rawurldecode( $uri[0] );
+	$query = isset( $uri[1] ) ? $uri[1] : '';
+	if ( '' === $path || '/' !== $path[0] || strlen( $path ) > 1000 || preg_match( '~[\x00-\x1f\\\\]|/\.\.?(/|$)|//~', $path ) ) { return 'path'; }
+	if ( preg_match( '~\.(php|xml|txt|xsl|json|ico)(/|$)|/wp-(admin|json|login|content|includes)(/|$)|/feed/?$~i', $path ) ) { return 'path'; }
+	foreach ( $c['skip'] as $skip ) {
+		if ( $path === $skip || 0 === strpos( $path, $skip . '/' ) ) { return 'path'; }
+	}
+	// Campaign tags do not change the page, so they may receive a saved copy.
+	// They never create one: a theme may print the address it was asked for.
+	$tagged = false;
+	if ( '' !== $query ) {
+		foreach ( explode( '&', $query ) as $pair ) {
+			if ( ! preg_match( '~^(utm_[a-z_]+|gclid|gbraid|wbraid|gad_source|gad_campaignid|fbclid|msclkid|yclid|ttclid|srsltid|_ga|_gl|mc_cid|mc_eid)(=|$)~', $pair ) ) { return 'query'; }
+		}
+		$tagged = true;
+	}
+	$https  = ( ! empty( $server['HTTPS'] ) && 'off' !== strtolower( $server['HTTPS'] ) ) || ( isset( $server['HTTP_X_FORWARDED_PROTO'] ) && 'https' === strtolower( $server['HTTP_X_FORWARDED_PROTO'] ) );
+	$mobile = (bool) preg_match( '~Mobile|Android|Silk/|Kindle|BlackBerry|Opera Mini|Opera Mobi~', $ua );
+	return array(
+		'key'    => md5( ( $https ? 'https' : 'http' ) . '|' . $host . '|' . ( $mobile ? 'm' : 'd' ) . '|' . $path ),
+		'url'    => ( $https ? 'https' : 'http' ) . '://' . $host . $uri[0],
+		'path'   => $path,
+		'mobile' => $mobile,
+		'store'  => 'GET' === $method && ! $tagged,
+		'head'   => 'HEAD' === $method,
+	);
+}
+
+/** Cookies that mean this visitor's page may differ from everybody else's. */
+function digiwp_pc_cookie_matters( $c, $name ) {
+	if ( 'wordpress_test_cookie' === $name ) { return false; }
+	if ( in_array( $name, $c['cookies'], true ) ) { return true; }
+	return (bool) preg_match( '~^(wordpress_|wp-postpass_|comment_author_|wp_woocommerce_session_|woocommerce_|wc_|edd_|PHPSESSID|wmc_|woocs|aelia_|yith_|wcml_|currency|dokan_|affwp_|wcfm)~i', $name );
+}
+
+/** Cookies a response may set without the page being personal. */
+function digiwp_pc_cookie_harmless( $name ) {
+	return in_array( $name, array( 'wordpress_test_cookie', 'pll_language', 'wp-wpml_current_language' ), true );
+}
+
+function digiwp_pc_file( $c, $key ) {
+	return $c['dir'] . '/' . substr( $key, 0, 2 ) . '/' . $key . '.html';
+}
+
+/** When the copies of this page were last declared out of date. */
+function digiwp_pc_purged_at( $c, $key ) {
+	$all = (float) @file_get_contents( $c['dir'] . '/purged-at' );
+	$one = (float) @file_get_contents( substr( digiwp_pc_file( $c, $key ), 0, -5 ) . '.purged' );
+	return max( $all, $one );
+}
+
+function digiwp_pc_read( $file ) {
+	$raw = @file_get_contents( $file );
+	$cut = is_string( $raw ) ? strpos( $raw, "\n" ) : false;
+	$meta = false !== $cut ? json_decode( substr( $raw, 0, $cut ), true ) : null;
+	if ( ! is_array( $meta ) || empty( $meta['created'] ) || ! isset( $meta['headers'], $meta['size'] ) ) { return null; }
+	$meta['body'] = substr( $raw, $cut + 1 );
+	return strlen( $meta['body'] ) === $meta['size'] ? $meta : null;
+}
+
+/** One request at a time rebuilds an expired page; the others keep the old one. */
+function digiwp_pc_lock( $file ) {
+	$lock = substr( $file, 0, -5 ) . '.lock';
+	if ( is_file( $lock ) && time() - (int) @filemtime( $lock ) > 30 ) { @unlink( $lock ); }
+	$h = @fopen( $lock, 'x' );
+	if ( $h ) { fclose( $h ); }
+	return (bool) $h;
+}
+
+function digiwp_pc_start() {
+	$c = $GLOBALS['digiwp_pc'];
+	if ( 'cli' === PHP_SAPI || ! is_file( $c['plugin'] ) || headers_sent() ) { return; }
+	$r = digiwp_pc_request( $c, $_SERVER, $_COOKIE );
+	if ( ! is_array( $r ) ) { header( 'X-DigiWP-Cache: bypass' ); return; }
+
+	$file = digiwp_pc_file( $c, $r['key'] );
+	$hit  = digiwp_pc_read( $file );
+	if ( $hit && $hit['created'] > digiwp_pc_purged_at( $c, $r['key'] ) ) {
+		$age = microtime( true ) - $hit['created'];
+		if ( $age < $c['ttl'] || ( $age < $c['ttl'] + 600 && ! ( $r['store'] && digiwp_pc_lock( $file ) ) ) ) {
+			digiwp_pc_send( $hit, $r['head'] );
+			exit;
+		}
+	}
+	header( 'X-DigiWP-Cache: miss' );
+	if ( $r['store'] ) {
+		$r['started'] = microtime( true );
+		$GLOBALS['digiwp_pc_request'] = $r;
+		ob_start( 'digiwp_pc_output' );
+	}
+}
+
+function digiwp_pc_send( $hit, $head ) {
+	foreach ( $hit['headers'] as $line ) { header( $line, false ); }
+	$etag = '"' . $hit['etag'] . '"';
+	header( 'X-DigiWP-Cache: hit' );
+	header( 'Cache-Control: no-cache, must-revalidate, max-age=0' );
+	header( 'ETag: ' . $etag );
+	$asked = isset( $_SERVER['HTTP_IF_NONE_MATCH'] ) ? $_SERVER['HTTP_IF_NONE_MATCH'] : '';
+	if ( '' !== $asked && false !== strpos( $asked, $hit['etag'] ) ) { http_response_code( 304 ); return; }
+	if ( ! $head ) { echo $hit['body']; }
+}
+
+/** Passes the page through unchanged and saves it once it is complete. */
+function digiwp_pc_output( $html, $phase ) {
+	static $page = '';
+	if ( $phase & PHP_OUTPUT_HANDLER_CLEAN ) { $page = ''; return $html; }
+	$page .= $html;
+	if ( $phase & PHP_OUTPUT_HANDLER_FINAL ) {
+		try { digiwp_pc_store( $page ); } catch ( \Throwable $e ) { unset( $e ); }
+		$page = '';
+	}
+	return $html;
+}
+
+/** Why this response must not be saved; '' when it may be. '-' is not worth reporting. */
+function digiwp_pc_refusal( $c, $html, $status, $headers ) {
+	if ( 200 !== $status || ! function_exists( 'did_action' ) || ! did_action( 'template_redirect' ) ) { return '-'; }
+	if ( is_user_logged_in() || is_404() || is_search() || is_feed() || is_preview() || is_customize_preview() || is_robots() ) { return '-'; }
+	foreach ( array( 'is_cart', 'is_checkout', 'is_account_page', 'is_wc_endpoint_url' ) as $private ) {
+		if ( function_exists( $private ) && $private() ) { return '-'; }
+	}
+	if ( is_singular() && ! empty( get_queried_object()->post_password ) ) { return '-'; }
+	if ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) { return 'donotcache'; }
+	$type = '';
+	foreach ( $headers as $line ) {
+		$part  = explode( ':', $line, 2 );
+		$name  = strtolower( trim( $part[0] ) );
+		$value = isset( $part[1] ) ? trim( $part[1] ) : '';
+		if ( 'content-type' === $name ) { $type = strtolower( $value ); }
+		if ( 'content-encoding' === $name ) { return 'compressed'; }
+		if ( 'cache-control' === $name && preg_match( '~no-store|private~i', $value ) ) { return 'no-store'; }
+		if ( 'set-cookie' === $name ) {
+			$cookie = trim( substr( $value, 0, (int) strpos( $value . '=', '=' ) ) );
+			if ( ! digiwp_pc_cookie_harmless( $cookie ) ) { return 'cookie:' . substr( preg_replace( '~[^A-Za-z0-9_.-]~', '', $cookie ), 0, 60 ); }
+		}
+	}
+	if ( 0 !== strpos( $type, 'text/html' ) ) { return '-'; }
+	$error = error_get_last();
+	if ( $error && ( $error['type'] & ( E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR ) ) ) { return 'incomplete'; }
+	if ( strlen( $html ) < 255 || false === stripos( substr( $html, -4096 ), '</html>' ) ) { return 'incomplete'; }
+	return apply_filters( 'digiwp_cache_page', true ) ? '' : 'donotcache';
+}
+
+function digiwp_pc_store( $html ) {
+	$c    = $GLOBALS['digiwp_pc'];
+	$r    = $GLOBALS['digiwp_pc_request'];
+	$file = digiwp_pc_file( $c, $r['key'] );
+	$lock = substr( $file, 0, -5 ) . '.lock';
+	$why  = digiwp_pc_refusal( $c, $html, (int) http_response_code(), headers_list() );
+	if ( '' !== $why ) {
+		$note = $c['dir'] . '/last-skip.json';
+		if ( '-' !== $why && time() - (int) @filemtime( $note ) > 60 ) {
+			@file_put_contents( $note, json_encode( array( 'reason' => $why, 'url' => $r['url'], 'at' => time() ) ), LOCK_EX );
+		}
+		if ( is_file( $lock ) ) { @unlink( $lock ); }
+		return false;
+	}
+	$keep = array();
+	foreach ( headers_list() as $line ) {
+		if ( ! preg_match( '~^(set-cookie|date|content-length|transfer-encoding|connection|cache-control|expires|pragma|etag|last-modified|x-digiwp-cache|x-powered-by)\s*:~i', $line ) ) { $keep[] = $line; }
+	}
+	$meta = json_encode( array(
+		'created' => $r['started'], 'url' => $r['url'], 'mobile' => $r['mobile'],
+		'etag' => md5( $html ), 'size' => strlen( $html ), 'headers' => $keep,
+	) );
+	$dir = dirname( $file );
+	if ( ! $meta || ( ! is_dir( $dir ) && ! @mkdir( $dir, 0755, true ) && ! is_dir( $dir ) ) ) { return false; }
+	$tmp = $file . '.' . bin2hex( random_bytes( 6 ) ) . '.tmp';
+	$all = $meta . "\n" . $html;
+	$ok  = strlen( $all ) === @file_put_contents( $tmp, $all )
+		// A change saved while this page was being rendered wins over it.
+		&& $r['started'] > digiwp_pc_purged_at( $c, $r['key'] )
+		&& @rename( $tmp, $file );
+	if ( ! $ok ) { @unlink( $tmp ); }
+	if ( is_file( $lock ) ) { @unlink( $lock ); }
+	return $ok;
+}
+DROPIN;
+	return strtr( $code, array(
+		'__VERSION__' => CB_VERSION,
+		'__CONFIG__'  => var_export( cb_cache_dropin_config( $ttl ), true ),
+	) ) . "\n";
+}
+
+/** What stops this site from using the cache: array( code, detail ), or null. */
+function cb_cache_blocker() {
+	if ( is_multisite() ) { return array( 'multisite', '' ); }
+	if ( ! get_option( 'permalink_structure' ) ) { return array( 'permalinks', '' ); }
+	$known = array(
+		'wp-rocket/wp-rocket.php' => 'WP Rocket', 'w3-total-cache/w3-total-cache.php' => 'W3 Total Cache',
+		'litespeed-cache/litespeed-cache.php' => 'LiteSpeed Cache', 'wp-super-cache/wp-cache.php' => 'WP Super Cache',
+		'wp-fastest-cache/wpFastestCache.php' => 'WP Fastest Cache', 'cache-enabler/cache-enabler.php' => 'Cache Enabler',
+		'surge/surge.php' => 'Surge', 'nabux-cache/nabux-cache.php' => 'Nabux Cache', 'breeze/breeze.php' => 'Breeze',
+		'hummingbird-performance/wp-hummingbird.php' => 'Hummingbird', 'sg-cachepress/sg-cachepress.php' => 'SiteGround Optimizer',
+		'wp-optimize/wp-optimize.php' => 'WP-Optimize', 'comet-cache/comet-cache.php' => 'Comet Cache', 'hyper-cache/plugin.php' => 'Hyper Cache',
+	);
+	foreach ( (array) get_option( 'active_plugins', array() ) as $plugin ) {
+		if ( isset( $known[ $plugin ] ) ) { return array( 'other_cache', $known[ $plugin ] ); }
+	}
+	if ( is_file( cb_cache_dropin_path() ) && ! cb_cache_dropin_is_ours() && '' !== trim( (string) @file_get_contents( cb_cache_dropin_path() ) ) ) {
+		return array( 'other_cache', 'advanced-cache.php' );
+	}
+	// These change the price by visitor, which one saved page cannot do.
+	if ( class_exists( 'WOOCS' ) || defined( 'WOOMULTI_CURRENCY_VERSION' ) || defined( 'WOOMULTI_CURRENCY_F_VERSION' ) || class_exists( 'WC_Aelia_CurrencySwitcher' ) || defined( 'YITH_WCMCS_VERSION' ) ) {
+		return array( 'currency', '' );
+	}
+	if ( function_exists( 'WC' ) && 'geolocation' === get_option( 'woocommerce_default_customer_address' ) ) {
+		return array( 'geolocation', '' );
+	}
+	return null;
+}
+
+function cb_cache_blocker_message( $blocker ) {
+	switch ( $blocker[0] ) {
+		case 'multisite':
+			return __( 'The page cache does not support WordPress multisite.', 'wp-claude-bridge' );
+		case 'permalinks':
+			return __( 'Choose a permalink structure other than “Plain” first.', 'wp-claude-bridge' );
+		case 'other_cache':
+			/* translators: %s: name of the other cache. */
+			return sprintf( __( 'Another page cache is already in use: %s. Two page caches serve each other’s old pages, so turn that one off first.', 'wp-claude-bridge' ), $blocker[1] );
+		case 'currency':
+			return __( 'A currency switcher shows different prices to different visitors, so one saved page cannot be correct for all of them.', 'wp-claude-bridge' );
+		default:
+			return __( 'WooCommerce sets the customer location from the visitor’s IP address, so prices can differ per visitor. Choose another default customer location first.', 'wp-claude-bridge' );
+	}
+}
+
+/** The wp-config.php this site loads: beside WordPress, or one level up. */
+function cb_cache_config_path() {
+	$p = ABSPATH . 'wp-config.php';
+	if ( ! is_file( $p ) && is_file( dirname( ABSPATH ) . '/wp-config.php' ) ) { $p = dirname( ABSPATH ) . '/wp-config.php'; }
+	return is_file( $p ) ? realpath( $p ) : '';
+}
+
+/** wp-config.php source with WP_CACHE switched, or null when it cannot be done safely. */
+function cb_cache_config_edit( $src, $on ) {
+	$mark = '// DigiWP page cache';
+	if ( $on ) {
+		if ( preg_match( '~^[ \t]*define\(\s*([\'"])WP_CACHE\1\s*,\s*true\s*\)\s*;~mi', $src ) ) { return $src; }
+		$n   = 0;
+		$out = preg_replace( '~^([ \t]*)define\(\s*([\'"])WP_CACHE\2\s*,\s*false\s*\)\s*;~mi', "$1define( 'WP_CACHE', true ); " . $mark . ' (was false)' . "\n", $src, 1, $n );
+		if ( ! $n ) { $out = preg_replace( '~\A(\s*<\?php)(\s)~', "$1\ndefine( 'WP_CACHE', true ); " . $mark . "\n$2", $src, 1, $n ); }
+		if ( ! $n || ! is_string( $out ) ) { return null; }
+	} else {
+		$out = preg_replace( '~define\( \'WP_CACHE\', true \); ' . preg_quote( $mark, '~' ) . ' \(was false\)\n~', "define( 'WP_CACHE', false );", $src );
+		$out = preg_replace( '~\ndefine\( \'WP_CACHE\', true \); ' . preg_quote( $mark, '~' ) . '\n~', '', (string) $out );
+		if ( ! is_string( $out ) || '' === $out ) { return null; }
+	}
+	try {
+		token_get_all( $out, TOKEN_PARSE );
+	} catch ( \Throwable $e ) {
+		return null;
+	}
+	return $out;
+}
+
+/**
+ * Replace a file so that no request ever reads half of it. A copy of
+ * wp-config.php is never left in the web root: it holds the database password.
+ */
+function cb_cache_replace_file( $path, $content ) {
+	$old  = is_file( $path ) ? (string) file_get_contents( $path ) : null;
+	$mine = null === $old || ! function_exists( 'posix_geteuid' ) || fileowner( $path ) === posix_geteuid();
+	$done = false;
+	if ( $mine && is_writable( dirname( $path ) ) ) {
+		$tmp = dirname( $path ) . '/.digiwp-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		if ( strlen( $content ) === @file_put_contents( $tmp, $content ) ) {
+			@chmod( $tmp, null === $old ? 0644 : ( fileperms( $path ) & 0777 ) );
+			$done = @rename( $tmp, $path );
+		}
+		if ( ! $done ) { @unlink( $tmp ); }
+	}
+	if ( ! $done && ( null === $old || is_writable( $path ) ) ) {
+		$done = strlen( $content ) === @file_put_contents( $path, $content, LOCK_EX );
+		if ( ! $done && null !== $old ) { @file_put_contents( $path, $old, LOCK_EX ); }
+	}
+	clearstatcache( true, $path );
+	if ( function_exists( 'opcache_invalidate' ) ) { @opcache_invalidate( $path, true ); }
+	return $done && @file_get_contents( $path ) === $content;
+}
+
+/** One request to the front page: status and what the cache said about it. */
+function cb_cache_probe( $ua ) {
+	$res = wp_remote_get( home_url( '/' ), array(
+		'timeout' => 20, 'redirection' => 0, 'user-agent' => $ua,
+		'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
+	) );
+	if ( is_wp_error( $res ) ) { return array( 0, '' ); }
+	return array( (int) wp_remote_retrieve_response_code( $res ), (string) wp_remote_retrieve_header( $res, 'x-digiwp-cache' ) );
+}
+
+const CB_CACHE_WARM_UA = 'Mozilla/5.0 (compatible; DigiWP-Warm/1.0)';
+
+function cb_op_page_cache_set( $args = array() ) {
+	$args = is_array( $args ) ? $args : array();
+	$s    = cb_cache_settings();
+	$on   = array_key_exists( 'enabled', $args ) ? (bool) $args['enabled'] : (bool) $s['enabled'];
+	if ( isset( $args['ttl_minutes'] ) ) { $s['ttl'] = max( 5, min( 600, (int) $args['ttl_minutes'] ) ); }
+
+	if ( ! $on ) {
+		$left = cb_cache_turn_off();
+		$s['enabled'] = false;
+		update_option( CB_PAGE_CACHE_OPTION, $s, true );
+		return array_merge( cb_op_page_cache_status(), array(
+			'ok'      => ! $left,
+			'message' => $left ? $left : __( 'The page cache is off and its saved pages were removed.', 'wp-claude-bridge' ),
+		) );
+	}
+
+	$blocker = cb_cache_blocker();
+	if ( $blocker ) { return new WP_Error( 'cb_cache_blocked', cb_cache_blocker_message( $blocker ) ); }
+	$dir = cb_cache_dir();
+	if ( ! wp_mkdir_p( $dir ) || ! is_writable( $dir ) ) {
+		return new WP_Error( 'cb_cache_dir', __( 'wp-content/cache is not writable.', 'wp-claude-bridge' ) );
+	}
+	@file_put_contents( $dir . '/index.html', '' );
+	@file_put_contents( $dir . '/.htaccess', "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n" );
+
+	$before = cb_cache_probe( 'WordPress/DigiWP-check' );
+	$had    = cb_cache_dropin_is_ours() ? (string) file_get_contents( cb_cache_dropin_path() ) : null;
+	if ( ! cb_cache_replace_file( cb_cache_dropin_path(), cb_cache_dropin_code( $s['ttl'] ) ) ) {
+		return new WP_Error( 'cb_cache_dropin', __( 'wp-content/advanced-cache.php could not be written.', 'wp-claude-bridge' ) );
+	}
+	$config = cb_cache_config_path();
+	$src    = $config ? (string) file_get_contents( $config ) : '';
+	$undo   = function () use ( $config, $src, $had ) {
+		if ( $config && file_get_contents( $config ) !== $src ) { cb_cache_replace_file( $config, $src ); }
+		if ( null === $had ) { @unlink( cb_cache_dropin_path() ); } else { cb_cache_replace_file( cb_cache_dropin_path(), $had ); }
+	};
+	if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE ) {
+		$new = '' !== $src ? cb_cache_config_edit( $src, true ) : null;
+		if ( null === $new || ( $new !== $src && ! cb_cache_replace_file( $config, $new ) ) ) {
+			$undo();
+			return new WP_Error( 'cb_cache_config', __( 'wp-config.php could not be changed. Add this line to it after <?php and try again: define( \'WP_CACHE\', true );', 'wp-claude-bridge' ) );
+		}
+	}
+	$s['enabled'] = true;
+	update_option( CB_PAGE_CACHE_OPTION, $s, true );
+	cb_cache_stamp();
+
+	$first  = cb_cache_probe( CB_CACHE_WARM_UA );
+	$second = cb_cache_probe( CB_CACHE_WARM_UA );
+	$bad    = function ( $p ) { return 0 === $p[0] || $p[0] >= 500; };
+	if ( ! $bad( $before ) && ( $bad( $first ) || $bad( $second ) ) ) {
+		$undo();
+		$s['enabled'] = false;
+		update_option( CB_PAGE_CACHE_OPTION, $s, true );
+		return new WP_Error( 'cb_cache_health', __( 'The front page stopped answering after the cache was turned on, so everything was put back.', 'wp-claude-bridge' ) );
+	}
+	if ( ! wp_next_scheduled( 'cb_cache_gc' ) ) { wp_schedule_event( time() + 3600, 'hourly', 'cb_cache_gc' ); }
+	$working = 'hit' === $second[1];
+	return array_merge( cb_op_page_cache_status(), array(
+		'ok'       => true,
+		'verified' => $working,
+		'message'  => $working
+			? __( 'The page cache is on. The front page was requested twice and the second answer came from the cache.', 'wp-claude-bridge' )
+			: __( 'The page cache is on, but the test request did not receive a saved page yet. See the reason in the status.', 'wp-claude-bridge' ),
+	) );
+}
+
+/** Remove what was added. Returns '' or what could not be undone. */
+function cb_cache_turn_off() {
+	wp_clear_scheduled_hook( 'cb_cache_gc' );
+	wp_clear_scheduled_hook( 'cb_cache_warm' );
+	$left = '';
+	if ( cb_cache_dropin_is_ours() ) {
+		@unlink( cb_cache_dropin_path() );
+		clearstatcache( true, cb_cache_dropin_path() );
+		if ( function_exists( 'opcache_invalidate' ) ) { @opcache_invalidate( cb_cache_dropin_path(), true ); }
+		if ( is_file( cb_cache_dropin_path() ) ) { $left = __( 'wp-content/advanced-cache.php could not be removed.', 'wp-claude-bridge' ); }
+	}
+	$config = cb_cache_config_path();
+	$src    = $config ? (string) file_get_contents( $config ) : '';
+	$new    = '' !== $src ? cb_cache_config_edit( $src, false ) : null;
+	// Without the drop-in WP_CACHE does nothing, so a read-only wp-config.php is
+	// not a failure to report.
+	if ( null !== $new && $new !== $src ) { cb_cache_replace_file( $config, $new ); }
+	cb_cache_sweep( true );
+	return $left;
+}
+
+/** Every saved file as path => modified time. */
+function cb_cache_files( $ext = 'html' ) {
+	$out = array();
+	foreach ( (array) glob( cb_cache_dir() . '/[0-9a-f][0-9a-f]/*.' . $ext ) as $f ) { $out[ $f ] = (int) @filemtime( $f ); }
+	return $out;
+}
+
+/** Remove copies nobody can receive any more; with $all, every copy. */
+function cb_cache_sweep( $all = false ) {
+	$s    = cb_cache_settings();
+	$now  = time();
+	$html = cb_cache_files();
+	arsort( $html );
+	$n = 0;
+	foreach ( $html as $f => $at ) {
+		// Out-of-date copies stay for a day: they list the pages visitors open.
+		if ( $all || ++$n > 20000 || $now - $at > 60 * (int) $s['ttl'] + DAY_IN_SECONDS ) { @unlink( $f ); }
+	}
+	foreach ( array( 'tmp', 'lock', 'purged' ) as $ext ) {
+		foreach ( cb_cache_files( $ext ) as $f => $at ) {
+			if ( $all || $now - $at > ( 'purged' === $ext ? 60 * (int) $s['ttl'] + DAY_IN_SECONDS : 3600 ) ) { @unlink( $f ); }
+		}
+	}
+	if ( $all ) { @unlink( cb_cache_dir() . '/last-skip.json' ); }
+}
+
+function cb_op_page_cache_status() {
+	$s       = cb_cache_settings();
+	$dir     = cb_cache_dir();
+	$stamp   = (float) @file_get_contents( $dir . '/purged-at' );
+	$blocker = cb_cache_blocker();
+	$pages   = 0;
+	$bytes   = 0;
+	foreach ( cb_cache_files() as $f => $at ) {
+		if ( $at > $stamp && time() - $at < 60 * (int) $s['ttl'] ) { $pages++; $bytes += (int) @filesize( $f ); }
+	}
+	$skip  = json_decode( (string) @file_get_contents( $dir . '/last-skip.json' ), true );
+	$state = 'off';
+	if ( $s['enabled'] ) { $state = ! $blocker && cb_cache_dropin_is_ours() && defined( 'WP_CACHE' ) && WP_CACHE ? 'on' : 'broken'; }
+	// Just switched on: this request began before WP_CACHE was written.
+	if ( 'broken' === $state && ! $blocker && cb_cache_dropin_is_ours() && preg_match( '~define\(\s*[\'"]WP_CACHE[\'"]\s*,\s*true~i', (string) @file_get_contents( cb_cache_config_path() ) ) ) { $state = 'on'; }
+	return array(
+		'ok'            => true,
+		'state'         => $state,
+		'blocked_by'    => $blocker ? $blocker[0] : null,
+		'blocked_name'  => $blocker ? $blocker[1] : null,
+		'blocked_why'   => $blocker ? cb_cache_blocker_message( $blocker ) : null,
+		'ttl_minutes'   => (int) $s['ttl'],
+		'pages'         => $pages,
+		'bytes'         => $bytes,
+		'refreshed_at'  => $stamp ? (int) $stamp : null,
+		'last_skip'     => is_array( $skip ) ? $skip : null,
+		'woocommerce'   => function_exists( 'WC' ),
+	);
+}
+
+function cb_op_page_cache_purge( $args = array() ) {
+	$s = cb_cache_settings();
+	if ( ! $s['enabled'] ) { return new WP_Error( 'cb_cache_off', __( 'The page cache is off.', 'wp-claude-bridge' ) ); }
+	$url = isset( $args['url'] ) ? trim( (string) $args['url'] ) : '';
+	if ( '' !== $url ) {
+		if ( ! cb_cache_purge_url( $url ) ) { return new WP_Error( 'cb_cache_url', __( 'That address is not on this site.', 'wp-claude-bridge' ) ); }
+		return array( 'ok' => true, 'message' => __( 'The saved copy of that page was dropped.', 'wp-claude-bridge' ) );
+	}
+	cb_cache_purge_all();
+	return array( 'ok' => true, 'message' => __( 'Every saved page was dropped and the most visited ones are being rebuilt.', 'wp-claude-bridge' ) );
+}
+
+/* ---- Keeping it up to date ---- */
+
+/** Everything rendered before this moment is out of date. */
+function cb_cache_stamp() {
+	return false !== @file_put_contents( cb_cache_dir() . '/purged-at', sprintf( '%.6F', microtime( true ) ), LOCK_EX );
+}
+
+/**
+ * Drop every saved page. An import that saves a thousand products calls this a
+ * thousand times, so the stamp is written at most once a second and once more
+ * when the request ends, after the last change.
+ */
+function cb_cache_purge_all() {
+	static $last = 0.0, $closing = false;
+	$s = cb_cache_settings();
+	if ( ! $s['enabled'] ) { return; }
+	if ( microtime( true ) - $last > 1 ) {
+		cb_cache_stamp();
+		$last = microtime( true );
+	}
+	if ( $closing ) { return; }
+	$closing = true;
+	add_action( 'shutdown', 'cb_cache_stamp', 99 );
+	// Rebuilding costs the processor time the cache exists to save. A shop with
+	// constant changes gets at most one rebuild in five minutes.
+	if ( ! wp_next_scheduled( 'cb_cache_warm' ) ) {
+		wp_schedule_single_event( max( time() + 20, (int) $s['warmed_at'] + 300 ), 'cb_cache_warm' );
+	}
+}
+
+/** Drop one page: both schemes, both device kinds, with and without the slash. */
+function cb_cache_purge_url( $url ) {
+	$s    = cb_cache_settings();
+	$c    = cb_cache_dropin_config( $s['ttl'] );
+	$u    = wp_parse_url( $url );
+	$host = is_array( $u ) && isset( $u['host'] ) ? strtolower( $u['host'] . ( isset( $u['port'] ) ? ':' . $u['port'] : '' ) ) : '';
+	if ( $host !== $c['host'] ) { return false; }
+	if ( ! $s['enabled'] ) { return true; }
+	$path = rawurldecode( isset( $u['path'] ) ? $u['path'] : '/' );
+	foreach ( array_unique( array( $path, untrailingslashit( $path ), trailingslashit( $path ) ) ) as $p ) {
+		if ( '' === $p ) { continue; }
+		foreach ( array( 'https', 'http' ) as $scheme ) {
+			foreach ( array( 'm', 'd' ) as $device ) {
+				$key = md5( $scheme . '|' . $host . '|' . $device . '|' . $p );
+				$dir = $c['dir'] . '/' . substr( $key, 0, 2 );
+				// The mark also stops a page that is being rendered right now.
+				if ( is_dir( $dir ) || wp_mkdir_p( $dir ) ) { @file_put_contents( $dir . '/' . $key . '.purged', sprintf( '%.6F', microtime( true ) ), LOCK_EX ); }
+				@unlink( $dir . '/' . $key . '.html' );
+			}
+		}
+	}
+	return true;
+}
+
+/** Rebuild the front page and the pages visitors opened most recently. */
+function cb_cache_warm_run() {
+	$s = cb_cache_settings();
+	if ( ! $s['enabled'] ) { return; }
+	$s['warmed_at'] = time();
+	update_option( CB_PAGE_CACHE_OPTION, $s, true );
+	$stamp = (float) @file_get_contents( cb_cache_dir() . '/purged-at' );
+	$files = cb_cache_files();
+	arsort( $files );
+	$jobs = array( home_url( '/' ) . '|0' => array( home_url( '/' ), false ) );
+	foreach ( array_slice( $files, 0, 200, true ) as $f => $at ) {
+		if ( count( $jobs ) >= 30 ) { break; }
+		$h    = @fopen( $f, 'r' );
+		$meta = $h ? json_decode( (string) fgets( $h, 65536 ), true ) : null;
+		if ( $h ) { fclose( $h ); }
+		if ( is_array( $meta ) && ! empty( $meta['url'] ) && $meta['created'] <= $stamp ) {
+			$jobs[ $meta['url'] . '|' . (int) $meta['mobile'] ] = array( $meta['url'], (bool) $meta['mobile'] );
+		}
+	}
+	$until = microtime( true ) + 25;
+	foreach ( $jobs as $job ) {
+		if ( microtime( true ) > $until ) { break; }
+		wp_remote_get( $job[0], array(
+			'timeout' => 15, 'redirection' => 0,
+			'user-agent' => $job[1] ? str_replace( 'compatible;', 'Android; Mobile; compatible;', CB_CACHE_WARM_UA ) : CB_CACHE_WARM_UA,
+			'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
+		) );
+	}
+}
+add_action( 'cb_cache_warm', 'cb_cache_warm_run' );
+add_action( 'cb_cache_gc', 'cb_cache_sweep', 10, 0 );
+
+/** Content a visitor can see, as opposed to orders, logs and revisions. */
+function cb_cache_type_is_public( $type ) {
+	return in_array( $type, array( 'nav_menu_item', 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation', 'wp_global_styles', 'custom_css', 'elementor_library', 'product_variation' ), true )
+		|| ( post_type_exists( $type ) && is_post_type_viewable( $type ) );
+}
+
+add_action( 'transition_post_status', function ( $new, $old, $post ) {
+	if ( ( 'publish' === $new || 'publish' === $old ) && cb_cache_type_is_public( $post->post_type ) ) { cb_cache_purge_all(); }
+}, 10, 3 );
+add_action( 'before_delete_post', function ( $id ) {
+	if ( 'publish' === get_post_status( $id ) && cb_cache_type_is_public( get_post_type( $id ) ) ) { cb_cache_purge_all(); }
+} );
+foreach ( array( 'created_term', 'edited_term', 'delete_term' ) as $cb_hook ) {
+	add_action( $cb_hook, function ( $term, $tt, $taxonomy ) {
+		if ( is_taxonomy_viewable( $taxonomy ) || 'nav_menu' === $taxonomy ) { cb_cache_purge_all(); }
+	}, 10, 3 );
+}
+foreach ( array( 'switch_theme', 'customize_save_after', 'wp_update_nav_menu', 'activated_plugin', 'deactivated_plugin', 'upgrader_process_complete', 'woocommerce_settings_saved', 'woocommerce_product_set_stock_status', 'woocommerce_variation_set_stock_status', 'permalink_structure_changed' ) as $cb_hook ) {
+	add_action( $cb_hook, 'cb_cache_purge_all', 10, 0 );
+}
+unset( $cb_hook );
+add_action( 'updated_option', function ( $name ) {
+	if ( preg_match( '~^(theme_mods_.+|widget_.+|sidebars_widgets|blogname|blogdescription|site_icon|show_on_front|page_on_front|page_for_posts|posts_per_page|WPLANG|date_format|time_format|home|siteurl|woocommerce_currency|woocommerce_currency_pos|woocommerce_store_notice|woocommerce_demo_store)$~', (string) $name ) ) { cb_cache_purge_all(); }
+} );
+
+/** A product's own page; for a variation, its parent's. */
+function cb_cache_purge_product( $product ) {
+	if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) { return; }
+	$parent = method_exists( $product, 'get_parent_id' ) ? (int) $product->get_parent_id() : 0;
+	$url    = get_permalink( $parent ? $parent : $product->get_id() );
+	if ( $url ) { cb_cache_purge_url( $url ); }
+}
+// Every order changes a stock count. Only the product's own page shows it, so
+// an order does not throw the whole shop away; selling the last one does,
+// through the stock status hooks above.
+add_action( 'woocommerce_product_set_stock', 'cb_cache_purge_product' );
+add_action( 'woocommerce_variation_set_stock', 'cb_cache_purge_product' );
+add_action( 'woocommerce_product_object_updated_props', function ( $product, $props ) {
+	$props = (array) $props;
+	if ( ! $props ) { return; }
+	$own = array( 'stock_quantity', 'total_sales', 'average_rating', 'rating_counts', 'review_count', 'date_modified' );
+	if ( array_diff( $props, $own ) ) { cb_cache_purge_all(); } else { cb_cache_purge_product( $product ); }
+}, 10, 2 );
+
+/** A comment or review that became visible, or stopped being visible. */
+function cb_cache_comment_changed( $comment ) {
+	$comment = get_comment( $comment );
+	if ( $comment && cb_cache_type_is_public( get_post_type( $comment->comment_post_ID ) ) ) { cb_cache_purge_url( (string) get_permalink( $comment->comment_post_ID ) ); }
+}
+add_action( 'wp_insert_comment', function ( $id, $comment ) {
+	if ( '1' === (string) $comment->comment_approved ) { cb_cache_comment_changed( $comment ); }
+}, 10, 2 );
+add_action( 'transition_comment_status', function ( $new, $old, $comment ) { cb_cache_comment_changed( $comment ); }, 10, 3 );
+add_action( 'edit_comment', 'cb_cache_comment_changed' );
+
+// After an update the drop-in on disk belongs to the previous version, and the
+// cart or checkout page may have a new address.
+add_action( 'init', function () {
+	$s = cb_cache_settings();
+	if ( ! $s['enabled'] || ! cb_cache_dropin_is_ours() ) { return; }
+	if ( ! defined( 'DIGIWP_PAGE_CACHE' ) || CB_VERSION !== DIGIWP_PAGE_CACHE || ( is_admin() && ! wp_doing_ajax() && ! cb_cache_dropin_is_exact() ) ) {
+		cb_cache_replace_file( cb_cache_dropin_path(), cb_cache_dropin_code( $s['ttl'] ) );
+	}
+}, 99 );
+if ( function_exists( 'register_deactivation_hook' ) ) {
+	register_deactivation_hook( CB_PLUGIN_FILE, function () {
+		$s = cb_cache_settings();
+		if ( ! $s['enabled'] ) { return; }
+		cb_cache_turn_off();
+		$s['enabled'] = false;
+		update_option( CB_PAGE_CACHE_OPTION, $s, true );
+	} );
+}
+
+/** Tools that change what visitors see without passing through a hook above. */
+function cb_cache_after_tool( $name ) {
+	$writes = array( 'edit_file', 'edit_file_with_backup', 'restore_file_edit', 'write_file', 'delete_file', 'update_option', 'update_settings', 'restore_revision', 'update_meta', 'delete_meta', 'append_blocks', 'elementor_section_append', 'update_rollback' );
+	if ( in_array( $name, $writes, true ) ) { cb_cache_purge_all(); }
 }
 
 /* ---- Generic WordPress + WooCommerce (the "do anything" engine) ---- */
@@ -1924,6 +2647,7 @@ function cb_rescue_leftovers() {
 	// Drop-ins run before almost everything and never appear in the plugin list.
 	foreach ( array( 'advanced-cache.php', 'object-cache.php', 'db.php', 'maintenance.php', 'install.php' ) as $drop ) {
 		$p = $content . '/' . $drop;
+		if ( 'advanced-cache.php' === $drop && cb_cache_dropin_is_exact() ) { continue; }
 		if ( file_exists( $p ) ) {
 			$found[] = array( 'path' => str_replace( ABSPATH, '', $p ), 'severity' => 'review',
 				'why' => 'drop-in: runs early, invisible on the plugins screen' );
@@ -2685,6 +3409,9 @@ function cb_tools() {
 	$tools[] = array( 'name' => 'backup_prune', 'description' => 'Prune old backups according to retention days, max storage capacity, or minimum count to retain. Frees host disk space immediately.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'keep' => array( 'type' => 'integer' ), 'days' => array( 'type' => 'integer' ), 'max_mb' => array( 'type' => 'integer' ) ) ), 'op' => 'cb_op_backup_prune' );
 	// Performance. perf_report measures; perf_clean_transients is the only fix
 	// here safe enough to run without a human deciding.
+	$tools[] = array( 'name' => 'page_cache_status', 'description' => 'State of the HTML page cache for visitors who are not signed in: on, off or broken, what blocks it (another cache plugin, a currency switcher), saved pages and size, and why a page was last not saved. Read-only.', 'inputSchema' => array( 'type' => 'object', 'properties' => new stdClass() ), 'op' => 'cb_op_page_cache_status', 'noargs' => true );
+	$tools[] = array( 'name' => 'page_cache_set', 'description' => 'Turn the HTML page cache on or off, or change how long a page may be kept. Serves saved HTML only to visitors with no login, cart or session cookie. Turning it on writes wp-content/advanced-cache.php and WP_CACHE in wp-config.php, tests the front page and puts everything back if it stops answering. Refuses when another page cache is active.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'enabled' => array( 'type' => 'boolean' ), 'ttl_minutes' => array( 'type' => 'integer', 'minimum' => 5, 'maximum' => 600, 'description' => 'Longest age of a saved page. Default 60. Changes to content, prices and stock refresh pages at once regardless.' ) ) ), 'op' => 'cb_op_page_cache_set' );
+	$tools[] = array( 'name' => 'page_cache_purge', 'description' => 'Drop every saved HTML page and rebuild the recently visited ones, or drop one page by url. Happens by itself after content, price, stock, menu, theme and plugin changes.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'url' => array( 'type' => 'string' ) ) ), 'op' => 'cb_op_page_cache_purge' );
 	$tools[] = array( 'name' => 'perf_clean_transients', 'description' => 'Delete transients that have already expired. Safe: nothing relies on an expired transient, and anything that needs one rebuilds it. Batched, so run again while `remaining` is above zero.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'limit' => array( 'type' => 'integer' ) ) ), 'op' => 'cb_op_perf_clean_transients' );
 	$tools[] = array( 'name' => 'backup_read', 'description' => 'Read one slice of a snapshot file (base64). Walk `offset` forward until `eof` is true. Downloads go through this signed path so a database dump is never a web-reachable URL. Read-only.', 'inputSchema' => array( 'type' => 'object', 'properties' => array( 'id' => array( 'type' => 'string' ), 'what' => array( 'type' => 'string', 'enum' => array( 'db', 'files' ) ), 'offset' => array( 'type' => 'integer' ), 'length' => array( 'type' => 'integer' ) ), 'required' => array( 'id' ) ), 'op' => 'cb_op_backup_read' );
 
@@ -4835,6 +5562,7 @@ function cb_run_tool( $name, $args ) {
 	$started = microtime( true );
 	$res     = cb_mcp_tool_allowed( $name ) ? cb_run_tool_dispatch( $name, $args ) : new WP_Error( 'cb_scope_denied', 'Tool unavailable with audit-only credentials.' );
 	cb_activity_record( $name, ! is_wp_error( $res ), (int) round( ( microtime( true ) - $started ) * 1000 ) );
+	if ( ! is_wp_error( $res ) ) { cb_cache_after_tool( $name ); }
 	return $res;
 }
 
